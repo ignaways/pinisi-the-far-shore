@@ -56,12 +56,4 @@ tests/                         Tes headless dan screenshot
 
 ## Rencana
 
-| Minggu | Target |
-| --- | --- |
-| 1–2 | Sistem pertempuran inti ✅ (prototype) |
-| 3 | Tangkis tepat waktu, AI lebih cerdas, polish kelas |
-| 4 | Dialog, cutscene, alur bab, save/load |
-| 5 | Aset final dari Higgsfield |
-| 6 | Map dan dialog untuk 5 bab |
-| 7 | Balancing dan pengujian di HP |
-| 8 | Polish dan rilis Play Store |
+Lihat [docs/ROADMAP.md](docs/ROADMAP.md) untuk urutan pengembangan per minggu.
