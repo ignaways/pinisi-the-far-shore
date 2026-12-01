@@ -31,9 +31,7 @@ static func plan(battle, u, can_move: bool = true, can_act: bool = true) -> Dict
 
 		if not can_act:
 			continue
-		for action in ["attack", "skill"]:
-			if action == "skill" and (not u.has_skill() or u.skill_cd > 0):
-				continue
+		for action in battle.available_actions(u):
 			for t_cell in battle.action_targets(u, action, cell):
 				var s := _score_action(battle, u, action, cell, t_cell, foes)
 				if s <= 0.0:
@@ -48,17 +46,21 @@ static func _score_action(battle, u, action: String, from_cell: Vector2i, t_cell
 		return 0.0
 	if action == "attack":
 		return _damage_score(battle, u, target, 1.0)
-	var sk: Dictionary = u.skill
+	var sk: Dictionary = battle.skill_of(u, action)
 	match sk["type"]:
 		"damage":
 			return _damage_score(battle, u, target, sk["power"]) + 2.0
 		"pin":
 			return _damage_score(battle, u, target, sk["power"]) + 4.0
+		"drain":
+			var dmg: int = battle.expected_damage(u, target, sk["power"])
+			var heal := minf(dmg * 0.5, u.max_hp - u.hp)
+			return _damage_score(battle, u, target, sk["power"]) + heal * 0.6 + 1.0
 		"heal":
 			var missing: int = target.max_hp - target.hp
 			if missing < target.max_hp * 0.25:
 				return 0.0
-			return minf(battle.calc_heal(u, sk["power"]), missing) * 1.5
+			return minf(battle.calc_heal(u, sk["power"], sk.get("flat", 0)), missing) * 1.5
 		"guard":
 			for f in foes:
 				if Grid.distance(f.cell, from_cell) <= 3:
@@ -73,6 +75,8 @@ static func _damage_score(battle, u, target, power: float) -> float:
 	if dmg >= target.hp:
 		score += 30.0
 	score += (1.0 - float(target.hp) / float(target.max_hp)) * 5.0
+	if u.team == "enemy" and target.job_name == "Healer":
+		score += 3.0 # the Drowned go for whoever keeps the crew standing
 	return score
 
 

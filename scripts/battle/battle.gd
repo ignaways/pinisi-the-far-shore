@@ -9,6 +9,7 @@ const Unit = preload("res://scripts/battle/battle_unit.gd")
 const AI = preload("res://scripts/battle/battle_ai.gd")
 const Hud = preload("res://scripts/battle/battle_hud.gd")
 const GameData = preload("res://scripts/data/game_data.gd")
+const ParryPrompt = preload("res://scripts/battle/parry_prompt.gd")
 
 enum State { BUSY, MENU, MOVE, TARGET, ENDED }
 
@@ -39,6 +40,18 @@ const COL_ACTIVE := Color("ffd27a")
 @export var verbose := false
 ## Index into GameData.MAPS to start with.
 @export var map_index := 0
+## Story mode: the result screen hands control back to main.gd instead of
+## loading the next map. Set `map_id` before adding the node.
+@export var story_mode := false
+@export var map_id := ""
+## Extra skill ids for Tama (learned from crew). Filled from GameState if empty.
+var extra_tama_skills: Array = []
+## Tests only: forces every parry to this result ("perfect", "good", "miss").
+var parry_override := ""
+## Tests: in story mode, hand the result back as soon as the battle ends.
+var auto_continue := false
+
+signal story_done(result: String)
 
 var grid: Grid
 var hud: Hud
@@ -72,16 +85,30 @@ func _ready() -> void:
 	add_child(hud)
 	hud.move_pressed.connect(_on_move_pressed)
 	hud.attack_pressed.connect(_on_attack_pressed)
-	hud.skill_pressed.connect(_on_skill_pressed)
 	hud.wait_pressed.connect(_on_wait_pressed)
 	hud.confirm_pressed.connect(_on_confirm_pressed)
 	hud.auto_toggled.connect(_on_auto_toggled)
 	hud.speed_toggled.connect(func(on): fast_ai_turns = on)
 	hud.restart_pressed.connect(_on_restart_pressed)
 	hud.retry_pressed.connect(func(): load_map(map_index))
-	hud.continue_pressed.connect(func(): load_map((map_index + 1) % GameData.MAPS.size()))
+	hud.continue_pressed.connect(_on_continue_pressed)
+	hud.skill_chosen.connect(_on_skill_chosen)
 	get_viewport().size_changed.connect(_layout_board)
+	var gs = get_node_or_null("/root/GameState")
+	if extra_tama_skills.is_empty() and gs != null:
+		extra_tama_skills = gs.tama_extra_skills()
+	if map_id != "":
+		for i in GameData.MAPS.size():
+			if GameData.MAPS[i]["id"] == map_id:
+				map_index = i
 	load_map(map_index)
+
+
+func _on_continue_pressed() -> void:
+	if story_mode:
+		story_done.emit("victory" if result == "victory" else "retreat")
+	else:
+		load_map((map_index + 1) % GameData.MAPS.size())
 
 
 # --- Setup -----------------------------------------------------------------
@@ -123,14 +150,18 @@ func setup_battle(map: Dictionary) -> void:
 	grid.load_layout(map["layout"])
 	_layout_board()
 	for spawn in map["players"]:
-		_spawn(GameData.PLAYER_UNITS[spawn["id"]], "player", Vector2i(spawn["cell"][0], spawn["cell"][1]))
+		var pdata: Dictionary = GameData.PLAYER_UNITS[spawn["id"]]
+		var skill_ids: Array = pdata["skills"].duplicate()
+		if spawn["id"] == "tama":
+			skill_ids += extra_tama_skills
+		_spawn(pdata, "player", Vector2i(spawn["cell"][0], spawn["cell"][1]), skill_ids)
 	var counts := {}
 	for spawn in map["enemies"]:
 		var data: Dictionary = GameData.ENEMY_UNITS[spawn["id"]].duplicate(true)
 		var n: int = counts.get(spawn["id"], 0)
 		counts[spawn["id"]] = n + 1
 		data["name"] = "%s %s" % [data["name"], char(65 + n)]
-		_spawn(data, "enemy", Vector2i(spawn["cell"][0], spawn["cell"][1]))
+		_spawn(data, "enemy", Vector2i(spawn["cell"][0], spawn["cell"][1]), data["skills"])
 	finished = false
 	result = ""
 	turn_count = 0
@@ -143,9 +174,12 @@ func setup_battle(map: Dictionary) -> void:
 	call_deferred("_next_turn")
 
 
-func _spawn(data: Dictionary, team: String, cell: Vector2i) -> void:
+func _spawn(data: Dictionary, team: String, cell: Vector2i, skill_ids: Array) -> void:
+	var list: Array = []
+	for id in skill_ids:
+		list.append(GameData.SKILLS[id])
 	var u = Unit.new()
-	u.setup(data, team, cell)
+	u.setup(data, team, cell, list)
 	u.position = grid.grid_to_world(cell)
 	u.update_depth()
 	u.ct = rng.randi_range(0, 30)
@@ -199,15 +233,33 @@ func cells_of_all() -> Dictionary:
 	return out
 
 
-## Cells that `u` could target with `action` ("attack"/"skill") if standing on `from_cell`.
+## Skill dictionary for an action string "skill:<index>" ({} for "attack").
+func skill_of(u, action: String) -> Dictionary:
+	if not action.begins_with("skill:"):
+		return {}
+	var i := int(action.substr(6))
+	return u.skills[i] if i >= 0 and i < u.skills.size() else {}
+
+
+## Actions `u` can use right now: "attack" plus "skill:<i>" for every ready skill.
+func available_actions(u) -> Array:
+	var out: Array = ["attack"]
+	for i in u.skills.size():
+		if u.skill_ready(i):
+			out.append("skill:%d" % i)
+	return out
+
+
+## Cells that `u` could target with `action` ("attack" / "skill:<i>") if standing on `from_cell`.
 func action_targets(u, action: String, from_cell: Vector2i) -> Array:
 	var rmin: int = u.range_min
 	var rmax: int = u.range_max
 	var kind := "enemy"
-	if action == "skill":
-		rmin = u.skill["range"][0]
-		rmax = u.skill["range"][1]
-		kind = u.skill["target"]
+	if action != "attack":
+		var sk := skill_of(u, action)
+		rmin = sk["range"][0]
+		rmax = sk["range"][1]
+		kind = sk["target"]
 	if kind == "self":
 		return [from_cell]
 	var out: Array = []
@@ -245,8 +297,8 @@ func calc_damage(attacker, defender, power: float) -> int:
 	return maxi(1, roundi(base * rng.randf_range(1.0 - DMG_VARIANCE, 1.0 + DMG_VARIANCE)))
 
 
-func calc_heal(u, power: float) -> int:
-	return roundi(u.mag * power)
+func calc_heal(u, power: float, flat: int = 0) -> int:
+	return roundi(u.mag * power) + flat
 
 
 ## Forecast text for `u` using `action` on the unit at `target_cell`.
@@ -260,12 +312,13 @@ func forecast(u, action: String, target_cell: Vector2i) -> Dictionary:
 	if target == null:
 		return {"lines": [], "hp_after": Vector2i(-1, -1)}
 	var hp_after := Vector2i(target.hp, target.hp)
-	var title: String = "Attack" if action == "attack" else u.skill["name"]
+	var sk := skill_of(u, action)
+	var title: String = "Attack" if sk.is_empty() else sk["name"]
 	var lines: Array = ["%s → %s" % [title, target.display_name]]
-	var kind: String = "damage" if action == "attack" else String(u.skill["type"])
-	var power: float = 1.0 if action == "attack" else float(u.skill["power"])
+	var kind: String = "damage" if sk.is_empty() else String(sk["type"])
+	var power: float = 1.0 if sk.is_empty() else float(sk["power"])
 	match kind:
-		"damage", "pin":
+		"damage", "pin", "drain":
 			var r := damage_range(u, target, power)
 			var dmg_text := str(r.x) if r.x == r.y else "%d–%d" % [r.x, r.y]
 			lines.append("Damage %s" % dmg_text)
@@ -277,8 +330,10 @@ func forecast(u, action: String, target_cell: Vector2i) -> Dictionary:
 				lines.append("May defeat the target")
 			if kind == "pin":
 				lines.append("Pins: MOVE -2 next turn")
+			if kind == "drain":
+				lines.append("Heals the user for half")
 		"heal":
-			var amount := calc_heal(u, power)
+			var amount := calc_heal(u, power, sk.get("flat", 0))
 			var after: int = mini(target.max_hp, target.hp + amount)
 			lines.append("Heal +%d" % (after - target.hp))
 			lines.append("HP %d → %d" % [target.hp, after])
@@ -448,9 +503,13 @@ func _finish(r: String) -> void:
 		current_map["name"], turn_count, "turn" if turn_count == 1 else "turns",
 		fallen, "ally" if fallen == 1 else "allies"]
 	var is_last := map_index >= GameData.MAPS.size() - 1
-	hud.show_result(
-		{"victory": "VICTORY", "defeat": "DEFEAT", "draw": "DRAW"}[r], subtitle,
-		r == "victory", "Back to first map" if is_last else "Continue")
+	var title: String = {"victory": "VICTORY", "defeat": "DEFEAT", "draw": "DRAW"}[r]
+	if story_mode:
+		hud.show_result(title, subtitle, true, "Continue" if r == "victory" else "Return to map")
+		if auto_continue:
+			call_deferred("_on_continue_pressed")
+	else:
+		hud.show_result(title, subtitle, r == "victory", "Back to first map" if is_last else "Continue")
 	battle_finished.emit(r)
 
 
@@ -458,38 +517,83 @@ func _finish(r: String) -> void:
 
 func _perform(u, action: String, target_cell: Vector2i) -> void:
 	var target = unit_at(target_cell)
-	if action == "attack":
-		await _lunge(u, target_cell)
-		var dmg := calc_damage(u, target, 1.0)
-		target.apply_damage(dmg)
-		_popup(target, str(dmg), Color.WHITE)
-		_log("%s attacks %s for %d." % [u.display_name, target.display_name, dmg])
-	elif action == "skill":
-		var sk: Dictionary = u.skill
-		u.skill_cd = sk["cooldown"] + 1 # +1 because it ticks down at the start of this unit's next turn
-		match sk["type"]:
-			"damage", "pin":
-				await _lunge(u, target_cell)
-				var dmg := calc_damage(u, target, sk["power"])
+	var sk := skill_of(u, action)
+	if not sk.is_empty():
+		# +1 because cooldowns tick down at the start of this unit's next turn.
+		u.skill_cds[int(action.substr(6))] = sk["cooldown"] + 1
+	var kind: String = "damage" if sk.is_empty() else String(sk["type"])
+	var power: float = 1.0 if sk.is_empty() else float(sk["power"])
+	var verb: String = "attacks" if sk.is_empty() else "uses %s on" % sk["name"]
+	match kind:
+		"damage", "pin", "drain":
+			var parry := "none"
+			if _can_parry(u, target):
+				parry = await _parry(target)
+			await _lunge(u, target_cell)
+			var dmg := calc_damage(u, target, power)
+			if parry == "perfect":
+				dmg = 0
+			elif parry == "good":
+				dmg = ceili(dmg * 0.5)
+			var extra := ""
+			if dmg > 0:
 				target.apply_damage(dmg)
-				_popup(target, str(dmg), Color("ffd27a"))
-				var extra := ""
-				if sk["type"] == "pin" and target.alive:
+				_popup(target, str(dmg), Color.WHITE if sk.is_empty() else Color("ffd27a"))
+				if kind == "pin" and target.alive:
 					target.pinned_turns = 1
 					target.queue_redraw()
 					extra = " It is pinned."
-				_log("%s uses %s on %s for %d.%s" % [u.display_name, sk["name"], target.display_name, dmg, extra])
-			"heal":
-				var gained: int = target.apply_heal(calc_heal(u, sk["power"]))
-				_popup(target, "+%d" % gained, Color("7fe08a"))
-				_log("%s uses %s on %s (+%d HP)." % [u.display_name, sk["name"], target.display_name, gained])
-			"guard":
-				u.guarding = true
-				u.queue_redraw()
-				_popup(u, "GUARD", Color("9fd3ff"))
-				_log("%s raises %s." % [u.display_name, sk["name"]])
+				if kind == "drain":
+					var healed: int = u.apply_heal(dmg / 2)
+					extra = " It drinks %d HP." % healed
+			_log("%s %s %s for %d.%s%s" % [u.display_name, verb, target.display_name, dmg, extra,
+				{"perfect": " Perfect parry!", "good": " Parried.", "miss": "", "none": ""}[parry]])
+			if parry == "perfect" and target.alive and u.alive:
+				var d := Grid.distance(target.cell, u.cell)
+				if d >= target.range_min and d <= target.range_max:
+					await _pause(0.15)
+					await _lunge(target, u.cell)
+					var counter := calc_damage(target, u, 0.6)
+					u.apply_damage(counter)
+					_popup(u, str(counter), Color("9fd3ff"))
+					_log("%s counters for %d." % [target.display_name, counter])
+					if not u.alive:
+						_on_unit_died(u)
+		"heal":
+			var gained: int = target.apply_heal(calc_heal(u, power, sk.get("flat", 0)))
+			_popup(target, "+%d" % gained, Color("7fe08a"))
+			_log("%s %s %s (+%d HP)." % [u.display_name, verb, target.display_name, gained])
+		"guard":
+			u.guarding = true
+			u.queue_redraw()
+			_popup(u, "GUARD", Color("9fd3ff"))
+			_log("%s raises %s." % [u.display_name, sk["name"]])
 	if target != null and not target.alive:
 		_on_unit_died(target)
+
+
+## Player units may parry attacks from the enemy side when a human is playing.
+func _can_parry(attacker, target) -> bool:
+	if target == null or attacker.team == target.team or target.team != "player":
+		return false
+	if parry_override != "":
+		return true
+	return not auto_play_players and anim_speed > 0.0
+
+
+func _parry(target) -> String:
+	if parry_override != "":
+		return parry_override
+	var p = ParryPrompt.new()
+	var gs = get_node_or_null("/root/GameState")
+	p.window_scale = gs.parry_window_scale() if gs != null else 1.0
+	p.position = target.position + Vector2(0, -28)
+	p.z_index = 700
+	add_child(p)
+	var r: String = await p.resolved
+	_popup(target, {"perfect": "PERFECT", "good": "GOOD", "miss": "MISS"}[r],
+		{"perfect": Color("ffd27a"), "good": Color("9fd3ff"), "miss": Color(1, 1, 1, 0.6)}[r])
+	return r
 
 
 func _on_unit_died(u) -> void:
@@ -630,18 +734,22 @@ func _on_attack_pressed() -> void:
 	_begin_target("attack")
 
 
-func _on_skill_pressed() -> void:
-	if state != State.MENU or has_acted or not active.has_skill() or active.skill_cd > 0:
+## Called by the HUD with the index of the chosen skill.
+func _on_skill_chosen(index: int) -> void:
+	if state == State.TARGET:
+		_cancel()
+	if state != State.MENU or has_acted or not active.skill_ready(index):
 		return
-	if active.skill["target"] == "self":
-		_do_player_action_with("skill", active.cell)
+	var action := "skill:%d" % index
+	if skill_of(active, action)["target"] == "self":
+		_do_player_action_with(action, active.cell)
 		return
-	_begin_target("skill")
+	_begin_target(action)
 
 
 func _on_wait_pressed() -> void:
 	if state in [State.MENU, State.MOVE, State.TARGET]:
-		_log("%s waits." % active.display_name)
+		_log("%s stands by." % active.display_name)
 		_end_turn()
 
 
@@ -674,9 +782,10 @@ func _begin_target(action: String) -> void:
 	_clear_highlight()
 	var rmin: int = active.range_min
 	var rmax: int = active.range_max
-	if action == "skill":
-		rmin = active.skill["range"][0]
-		rmax = active.skill["range"][1]
+	if action != "attack":
+		var sk := skill_of(active, action)
+		rmin = sk["range"][0]
+		rmax = sk["range"][1]
 	for c in grid.cells_in_range(active.cell, rmin, rmax):
 		if grid.in_bounds(c) and grid.terrain_at(c) != "block":
 			highlight[c] = COL_RANGE
@@ -691,7 +800,7 @@ func _begin_target(action: String) -> void:
 
 
 func _paint_targets() -> void:
-	var ally: bool = pending_action == "skill" and active.skill["target"] == "ally"
+	var ally: bool = skill_of(active, pending_action).get("target", "enemy") == "ally"
 	for c in target_cells:
 		if c == selected_target:
 			highlight[c] = COL_SELECTED
@@ -883,7 +992,7 @@ func _draw_block(c: Vector2i, center: Vector2) -> void:
 
 # --- HUD sync ---------------------------------------------------------------
 
-const SKILL_ICONS := {"damage": "burst", "heal": "heal", "guard": "shield", "pin": "harpoon"}
+const SKILL_ICONS := {"damage": "burst", "heal": "heal", "guard": "shield", "pin": "harpoon", "drain": "burst"}
 
 
 func card_data(u) -> Dictionary:
@@ -910,17 +1019,17 @@ func _refresh_buttons() -> void:
 		"can_move": not has_moved or not has_acted,
 		"move_is_undo": has_moved and not has_acted,
 		"can_act": not has_acted,
-		"skill_label": "Skill",
-		"skill_icon": "burst",
-		"skill_cd": 0,
-		"skill_enabled": false,
+		"skills": [],
 		"can_restart": state != State.BUSY or finished,
 	}
-	if active != null and active.has_skill():
-		cfg["skill_label"] = active.skill.get("short", active.skill["name"])
-		cfg["skill_icon"] = SKILL_ICONS.get(active.skill["type"], "burst")
-		cfg["skill_cd"] = active.skill_cd
-		cfg["skill_enabled"] = not has_acted and active.skill_cd == 0
+	if active != null:
+		for i in active.skills.size():
+			var sk: Dictionary = active.skills[i]
+			cfg["skills"].append({
+				"label": sk.get("short", sk["name"]), "name": sk["name"],
+				"icon": SKILL_ICONS.get(sk["type"], "burst"), "cd": active.skill_cds[i],
+				"enabled": not has_acted and active.skill_ready(i),
+			})
 	hud.update_buttons(cfg)
 
 

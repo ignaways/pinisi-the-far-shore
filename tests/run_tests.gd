@@ -1,22 +1,34 @@
 extends SceneTree
 ## Headless test runner.
 ## Usage: godot --headless --path . --script res://tests/run_tests.gd [-- sims=60]
-## 1. Unit tests: grid, map data, damage forecast.
-## 2. Scripted player-input test: move, undo, targeting.
-## 3. AI-vs-AI simulations on every map: crashes, stalls, balance.
+## 1. Unit tests: grid, maps, data, parry timing, save/load, dialog.
+## 2. Scripted player input: move, undo, two-tap attack, multi-skill.
+## 3. Story flow: main scene plays the prologue end to end (fast mode).
+## 4. Special battles: perfect parries, Tama with every crew skill.
+## 5. AI-vs-AI simulations on every map: crashes, stalls, balance.
 
 const Grid = preload("res://scripts/battle/battle_grid.gd")
 const GameData = preload("res://scripts/data/game_data.gd")
+const StoryData = preload("res://scripts/data/story_data.gd")
+const GameStateScript = preload("res://scripts/core/game_state.gd")
+const ParryPrompt = preload("res://scripts/battle/parry_prompt.gd")
+const DialogPlayer = preload("res://scripts/story/dialog_player.gd")
 const BattleScene = preload("res://scenes/battle/battle.tscn")
+const MainScene = preload("res://scenes/main.tscn")
+const SeaMapScript = preload("res://scripts/story/sea_map.gd")
+
+const TEST_SAVE := "user://test_save.json"
 
 var failures := 0
 var sims_total := 60
-var phase := "interaction"
-var battle = null
+var phase := "boot"
+var node = null # the scene under test in the current phase
 var frames := 0
 var sim_index := 0
 var sim_map := 0
-var per_map: Array = [] # [{victory, defeat, draw, turns, count}]
+var per_map: Array = []
+var special_left: Array = ["parry", "skills"]
+var gs = null
 
 
 func _initialize() -> void:
@@ -25,9 +37,6 @@ func _initialize() -> void:
 			sims_total = int(arg.substr(5))
 	for i in GameData.MAPS.size():
 		per_map.append({"victory": 0, "defeat": 0, "draw": 0, "turns": 0, "count": 0})
-	_test_grid()
-	_test_maps()
-	_start_interaction_test()
 
 
 func _check(cond: bool, label: String) -> void:
@@ -38,6 +47,72 @@ func _check(cond: bool, label: String) -> void:
 		print("  FAIL  ", label)
 
 
+func _process(_delta: float) -> bool:
+	frames += 1
+	match phase:
+		"boot":
+			# Autoloads appear after the first frames of a --script run.
+			gs = root.get_node_or_null("/root/GameState")
+			if gs != null or frames > 30:
+				_check(gs != null, "GameState autoload is available")
+				if gs != null:
+					gs.save_path = TEST_SAVE
+					gs.reset()
+				_unit_tests()
+				_start_interaction()
+		"interaction":
+			if node.state == node.State.MENU:
+				_run_interaction()
+				_start_story()
+			elif frames > 5000:
+				_fail_phase("player turn reached")
+				_start_story()
+		"story":
+			if gs != null and gs.is_done("prologue"):
+				_check(node.current.get_script() == SeaMapScript, "prologue ends back on the sea map")
+				_check(gs.tama_extra_skills().is_empty(), "prologue teaches no skill yet")
+				node.queue_free()
+				node = null
+				_start_special()
+			elif frames > 20000:
+				_fail_phase("prologue plays from start to finish")
+				_start_special()
+		"special":
+			if node.finished:
+				_finish_special()
+			elif frames > 20000:
+				_fail_phase("special battle finishes")
+				_start_special()
+		"sims":
+			if node.finished:
+				var stats: Dictionary = per_map[sim_map]
+				stats[node.result] += 1
+				stats["turns"] += node.turn_count
+				stats["count"] += 1
+				_next_sim()
+			elif frames > 20000:
+				_fail_phase("simulation %d finishes" % sim_index)
+				_next_sim()
+	return false
+
+
+func _fail_phase(label: String) -> void:
+	_check(false, label)
+	if node != null:
+		node.queue_free()
+		node = null
+
+
+# --- 1. Unit tests -----------------------------------------------------------
+
+func _unit_tests() -> void:
+	_test_grid()
+	_test_data()
+	_test_parry_timing()
+	_test_save_load()
+	_test_dialog()
+
+
 func _test_grid() -> void:
 	print("Grid tests")
 	var g = Grid.new(9, 9)
@@ -46,9 +121,7 @@ func _test_grid() -> void:
 	for y in 9:
 		for x in 9:
 			var c := Vector2i(x, y)
-			if g.world_to_grid(g.grid_to_world(c)) != c:
-				ok = false
-			if g.world_to_grid(g.grid_to_world(c) + Vector2(20, 5)) != c:
+			if g.world_to_grid(g.grid_to_world(c)) != c or g.world_to_grid(g.grid_to_world(c) + Vector2(20, 5)) != c:
 				ok = false
 	_check(ok, "world <-> grid round trip, incl. off-centre taps")
 	g.obstacles[Vector2i(1, 0)] = true
@@ -70,140 +143,244 @@ func _test_grid() -> void:
 	_check(not lg.is_walkable(Vector2i(2, 0)) and lg.is_walkable(Vector2i(0, 1)), "water blocks walking")
 
 
-func _test_maps() -> void:
-	print("Map data tests")
+func _test_data() -> void:
+	print("Data tests")
+	_check(GameData.ENEMY_UNITS.size() == 6, "six kinds of Drowned")
+	var skills_ok := true
+	for table in [GameData.PLAYER_UNITS, GameData.ENEMY_UNITS]:
+		for id in table:
+			for sk in table[id]["skills"]:
+				skills_ok = skills_ok and GameData.SKILLS.has(sk)
+	for ch in GameData.CHAPTERS:
+		if ch.has("teaches_tama"):
+			skills_ok = skills_ok and GameData.SKILLS.has(ch["teaches_tama"])
+	_check(skills_ok, "every skill id used by units and chapters exists")
+	var map_ids := {}
 	for m in GameData.MAPS:
+		map_ids[m["id"]] = true
 		var g = Grid.new()
 		g.load_layout(m["layout"])
-		var rows_ok := true
+		var ok := true
 		for r in m["layout"]:
-			if String(r).length() != g.width:
-				rows_ok = false
-		_check(rows_ok, "%s: all rows have the same width" % m["id"])
+			ok = ok and String(r).length() == g.width
 		var seen := {}
-		var spawns_ok := true
 		for s in m["players"] + m["enemies"]:
 			var c := Vector2i(s["cell"][0], s["cell"][1])
 			var known: bool = GameData.PLAYER_UNITS.has(s["id"]) or GameData.ENEMY_UNITS.has(s["id"])
-			if not g.is_walkable(c) or seen.has(c) or not known:
-				spawns_ok = false
+			ok = ok and g.is_walkable(c) and not seen.has(c) and known
 			seen[c] = true
-		_check(spawns_ok, "%s: spawns are on free floor tiles with known units" % m["id"])
-		var p: Array = m["players"]
-		var e: Array = m["enemies"]
-		var start := Vector2i(p[0]["cell"][0], p[0]["cell"][1])
-		var goal := Vector2i(e[0]["cell"][0], e[0]["cell"][1])
-		_check(not g.find_path(start, goal, {}).is_empty(), "%s: players can reach the enemy" % m["id"])
+		var p0 := Vector2i(m["players"][0]["cell"][0], m["players"][0]["cell"][1])
+		var e0 := Vector2i(m["enemies"][0]["cell"][0], m["enemies"][0]["cell"][1])
+		ok = ok and not g.find_path(p0, e0, {}).is_empty()
+		_check(ok, "%s: layout, spawns and a path to the enemy are valid" % m["id"])
+	var story_ok := true
+	for ch in GameData.CHAPTERS:
+		if ch.get("playable", false):
+			story_ok = story_ok and not ch["steps"].is_empty()
+		for step in ch["steps"]:
+			if step.has("dialog"):
+				story_ok = story_ok and StoryData.DIALOGS.has(step["dialog"])
+			if step.has("battle"):
+				story_ok = story_ok and map_ids.has(step["battle"])
+	_check(story_ok, "playable chapters point at existing dialogs and maps")
+	var lines_ok := true
+	for id in StoryData.DIALOGS:
+		for line in StoryData.DIALOGS[id]:
+			if line[0] == "@bg":
+				lines_ok = lines_ok and StoryData.BACKGROUNDS.has(line[1])
+			elif line[0] != "@fade":
+				lines_ok = lines_ok and line.size() == 3 and (line[0] == "" or StoryData.CHARACTERS.has(line[0]))
+	_check(lines_ok, "dialog lines use known speakers and backgrounds")
 
 
-# --- Scripted input test -----------------------------------------------------
+func _test_parry_timing() -> void:
+	print("Parry tests")
+	_check(ParryPrompt.judge(0.0) == "perfect", "tap on the beat is perfect")
+	_check(ParryPrompt.judge(0.1) == "good", "slightly off is good")
+	_check(ParryPrompt.judge(-0.3) == "miss", "far off is a miss")
+	_check(ParryPrompt.judge(0.09, 1.7) == "perfect", "Easy timing widens the perfect window")
 
-func _start_interaction_test() -> void:
+
+func _test_save_load() -> void:
+	print("Save tests")
+	var a = GameStateScript.new()
+	a.save_path = TEST_SAVE
+	a.reset()
+	_check(a.is_open("prologue") and not a.is_open("ch1"), "only the prologue is open on a new game")
+	a.complete_chapter("prologue")
+	a.complete_chapter("ch1")
+	a.settings["text_speed"] = "fast"
+	a.save_game()
+	var b = GameStateScript.new()
+	b.save_path = TEST_SAVE
+	_check(b.load_game(), "save file loads")
+	_check(b.chapters_done == ["prologue", "ch1"] and b.settings["text_speed"] == "fast", "progress and settings survive a reload")
+	_check(b.tama_extra_skills() == ["kindled_mend"], "finishing Banda teaches Tama Kindled Mend")
+	_check(not b.is_open("ch2"), "chapters still in development stay closed")
+	a.free()
+	b.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SAVE))
+
+
+func _test_dialog() -> void:
+	print("Dialog tests")
+	var d = DialogPlayer.new()
+	d.instant = true
+	root.add_child(d)
+	var finished := [false]
+	d.finished.connect(func(): finished[0] = true)
+	d.play(StoryData.DIALOGS["ch1_intro"])
+	_check(d.name_label.text == "" and d.text_label.text.begins_with("Banda"), "@bg runs, then the first narrator line shows")
+	var taps := 0
+	while not finished[0] and taps < 100:
+		d.advance()
+		taps += 1
+	_check(finished[0] and taps == StoryData.DIALOGS["ch1_intro"].size() - 1, "one tap per line reaches the end")
+	d.queue_free()
+
+
+# --- 2. Scripted input ---------------------------------------------------------
+
+func _start_interaction() -> void:
 	print("Interaction tests")
-	battle = BattleScene.instantiate()
-	battle.anim_speed = 0.0
-	battle.rng_seed = 42
-	root.add_child(battle)
+	phase = "interaction"
 	frames = 0
+	node = BattleScene.instantiate()
+	node.anim_speed = 0.0
+	node.rng_seed = 42
+	node.map_id = "banda_shore"
+	node.extra_tama_skills = ["kindled_mend", "steadfast", "tide_pin"]
+	root.add_child(node)
 
 
-func _run_interaction_test() -> void:
-	var u = battle.active
+func _run_interaction() -> void:
+	var b = node
+	var u = b.active
 	var start: Vector2i = u.cell
-	battle._on_move_pressed()
-	_check(battle.state == battle.State.MOVE and not battle.highlight.is_empty(), "Move shows reachable tiles")
+	b._on_move_pressed()
+	_check(b.state == b.State.MOVE and not b.highlight.is_empty(), "Move shows reachable tiles")
 	var dest := start
-	for c in battle.highlight:
+	for c in b.highlight:
 		if c != start:
 			dest = c
 			break
-	battle.handle_tap(dest)
-	_check(u.cell == dest and battle.has_moved, "tapping a blue tile moves the unit")
-	battle._on_move_pressed() # acts as Undo now
-	_check(u.cell == start and not battle.has_moved, "Undo returns the unit to its start tile")
+	b.handle_tap(dest)
+	_check(u.cell == dest and b.has_moved, "tapping a blue tile moves the unit")
+	b._on_move_pressed()
+	_check(u.cell == start and not b.has_moved, "Undo returns the unit to its start tile")
+	_check(b.pick_cell(u.position + Vector2(0, -40)) == u.cell, "tapping a unit's body selects its tile")
 
-	_check(battle.pick_cell(u.position + Vector2(0, -40)) == u.cell, "tapping a unit's body selects its tile")
-
-	var enemy = battle.alive_units("enemy")[0]
-	var r: Vector2i = battle.damage_range(u, enemy, 1.0)
-	var expected: int = battle.expected_damage(u, enemy, 1.0)
+	var enemy = b.alive_units("enemy")[0]
+	var r: Vector2i = b.damage_range(u, enemy, 1.0)
+	var expected: int = b.expected_damage(u, enemy, 1.0)
 	_check(r.x <= expected and expected <= r.y, "forecast damage range contains expected damage")
-	var text: String = battle.forecast_text(u, "attack", enemy.cell)
+	var text: String = b.forecast_text(u, "attack", enemy.cell)
 	_check(text.contains("Damage") and text.contains(enemy.display_name), "forecast text names target and damage")
 
-	# Put an enemy in range of the active unit and run the two-tap attack flow.
+	var tama = b.units.filter(func(x): return x.unit_id == "tama")[0]
+	_check(tama.skills.size() == 4, "Tama carries his own skill plus three learned from the crew")
+
 	var spot := Vector2i(-1, -1)
-	for c in battle.grid.cells_in_range(u.cell, u.range_min, u.range_max):
-		if battle.grid.is_walkable(c) and battle.unit_at(c) == null:
+	for c in b.grid.cells_in_range(u.cell, u.range_min, u.range_max):
+		if b.grid.is_walkable(c) and b.unit_at(c) == null:
 			spot = c
 			break
 	if spot != Vector2i(-1, -1):
 		enemy.cell = spot
 		var hp_before: int = enemy.hp
-		battle._on_attack_pressed()
-		battle.handle_tap(spot)
-		_check(battle.state == battle.State.TARGET and battle.hud.is_forecast_visible(), "first tap selects target and shows forecast")
-		battle.handle_tap(spot)
-		_check(enemy.hp < hp_before and battle.has_acted, "second tap on the same target confirms the attack")
+		b._on_attack_pressed()
+		b.handle_tap(spot)
+		_check(b.state == b.State.TARGET and b.hud.is_forecast_visible(), "first tap selects target and shows forecast")
+		b.handle_tap(spot)
+		_check(enemy.hp < hp_before and b.has_acted, "second tap on the same target confirms the attack")
 	else:
 		_check(false, "found a free tile in range of the active unit")
-	battle.queue_free()
-	battle = null
+	node.queue_free()
+	node = null
 
 
-# --- Simulations -------------------------------------------------------------
+# --- 3. Story flow -------------------------------------------------------------
 
-func _start_sim() -> void:
+func _start_story() -> void:
+	print("Story flow tests")
+	phase = "story"
+	frames = 0
+	if gs != null:
+		gs.reset()
+	node = MainScene.instantiate()
+	node.fast_mode = true
+	root.add_child(node)
+	node.play_chapter.call_deferred("prologue")
+
+
+# --- 4. Special battles ----------------------------------------------------------
+
+func _start_special() -> void:
+	phase = "special"
+	frames = 0
+	if special_left.is_empty():
+		_start_sims()
+		return
+	var kind: String = special_left.pop_front()
+	node = BattleScene.instantiate()
+	node.auto_play_players = true
+	node.anim_speed = 0.0
+	node.rng_seed = 99
+	node.map_id = "kei_shallows"
+	if kind == "parry":
+		node.parry_override = "perfect"
+	else:
+		node.extra_tama_skills = ["kindled_mend", "steadfast", "tide_pin"]
+	node.set_meta("kind", kind)
+	root.add_child(node)
+
+
+func _finish_special() -> void:
+	var kind: String = node.get_meta("kind")
+	if kind == "parry":
+		_check(node.result == "victory", "perfect parries win the hardest map (counters land)")
+	else:
+		_check(node.result in ["victory", "defeat"], "Tama with all four skills fights a full battle")
+	node.queue_free()
+	node = null
+	_start_special()
+
+
+# --- 5. Simulations ---------------------------------------------------------------
+
+func _start_sims() -> void:
+	phase = "sims"
+	if gs != null:
+		gs.reset()
+	sim_index = 0
+	_spawn_sim()
+
+
+func _spawn_sim() -> void:
 	if sim_index >= sims_total:
 		_report()
 		return
-	sim_map = sim_index % GameData.MAPS.size()
-	battle = BattleScene.instantiate()
-	battle.auto_play_players = true
-	battle.anim_speed = 0.0
-	battle.rng_seed = 1000 + sim_index
-	battle.map_index = sim_map
-	root.add_child(battle)
 	frames = 0
+	sim_map = sim_index % GameData.MAPS.size()
+	node = BattleScene.instantiate()
+	node.auto_play_players = true
+	node.anim_speed = 0.0
+	node.rng_seed = 1000 + sim_index
+	node.map_index = sim_map
+	root.add_child(node)
 
 
-func _process(_delta: float) -> bool:
-	if battle == null:
-		return false
-	frames += 1
-	if phase == "interaction":
-		if battle.state == battle.State.MENU:
-			_run_interaction_test()
-			phase = "sims"
-			_start_sim()
-		elif frames > 5000:
-			_check(false, "player turn reached")
-			battle.queue_free()
-			battle = null
-			phase = "sims"
-			_start_sim()
-		return false
-	if battle.finished:
-		var stats: Dictionary = per_map[sim_map]
-		stats[battle.result] += 1
-		stats["turns"] += battle.turn_count
-		stats["count"] += 1
-		battle.queue_free()
-		battle = null
-		sim_index += 1
-		_start_sim()
-	elif frames > 20000:
-		failures += 1
-		print("  FAIL  simulation %d stalled" % sim_index)
-		battle.queue_free()
-		battle = null
-		sim_index += 1
-		_start_sim()
-	return false
+func _next_sim() -> void:
+	if node != null:
+		node.queue_free()
+		node = null
+	sim_index += 1
+	_spawn_sim()
 
 
 func _report() -> void:
-	print("Simulations (AI vs AI, %d battles)" % sims_total)
+	phase = "done"
+	print("Simulations (AI vs AI, no parries, %d battles)" % sims_total)
 	var draws := 0
 	for i in per_map.size():
 		var s: Dictionary = per_map[i]
@@ -213,5 +390,6 @@ func _report() -> void:
 			roundi(100.0 * s["victory"] / n), float(s["turns"]) / n])
 		draws += s["draw"]
 	_check(draws == 0, "no battle hits the turn limit")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SAVE))
 	print("RESULT: %s (%d failures)" % ["OK" if failures == 0 else "FAILED", failures])
 	quit(0 if failures == 0 else 1)

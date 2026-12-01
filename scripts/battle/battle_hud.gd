@@ -6,12 +6,12 @@ extends CanvasLayer
 ##   top-left   : Speed / Auto / Retry pills, turn order strip, battle log
 ##   bottom-left: target card (HP bar with damage/heal preview + forecast)
 ##   top-right  : active unit card
-##   right      : Wait and Move/Undo diamonds
-##   bottom-right: Skill and Attack circles, Confirm pill above them
+##   right      : Standby and Move/Undo diamonds
+##   bottom-right: Skill and Attack circles; skill list / Confirm above them
 
 signal move_pressed
 signal attack_pressed
-signal skill_pressed
+signal skill_chosen(index: int)
 signal wait_pressed
 signal confirm_pressed
 signal auto_toggled(on: bool)
@@ -23,6 +23,7 @@ signal continue_pressed
 const HudButton = preload("res://scripts/ui/hud_button.gd")
 const HpBar = preload("res://scripts/ui/hp_bar.gd")
 const TurnStrip = preload("res://scripts/ui/turn_strip.gd")
+const Portrait = preload("res://scripts/ui/portrait.gd")
 
 const ACCENT := Color("ffd27a")
 const TEXT := Color(0.96, 0.93, 0.88)
@@ -64,6 +65,8 @@ var result_subtitle: Label
 var btn_retry
 var btn_continue
 var _forecast_visible := false
+var skill_picker: VBoxContainer
+var _skills: Array = []
 
 
 func _ready() -> void:
@@ -149,7 +152,7 @@ func _build() -> void:
 	var ah := HBoxContainer.new()
 	ah.add_theme_constant_override("separation", 12)
 	active_card.add_child(ah)
-	active_portrait = _Portrait.new()
+	active_portrait = Portrait.new()
 	active_portrait.custom_minimum_size = Vector2(56, 56)
 	ah.add_child(active_portrait)
 	var av := VBoxContainer.new()
@@ -208,7 +211,7 @@ func _build() -> void:
 	rv.add_theme_constant_override("separation", 6)
 	rv.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(rv)
-	btn_wait = _button("diamond", "Wait", "wait", Vector2(96, 96))
+	btn_wait = _button("diamond", "Standby", "wait", Vector2(96, 96))
 	btn_move = _button("diamond", "Move", "move", Vector2(96, 96))
 	btn_wait.pressed.connect(func(): wait_pressed.emit())
 	btn_move.pressed.connect(func(): move_pressed.emit())
@@ -219,7 +222,7 @@ func _build() -> void:
 	rv.anchor_top = 0.5
 	rv.anchor_bottom = 0.5
 	rv.offset_left = -112
-	rv.offset_top = -150
+	rv.offset_top = -232
 
 	# Bottom-right: Skill + Attack circles, Confirm above.
 	var br := VBoxContainer.new()
@@ -233,6 +236,11 @@ func _build() -> void:
 	btn_confirm.pressed.connect(func(): confirm_pressed.emit())
 	btn_confirm.visible = false
 	br.add_child(btn_confirm)
+	skill_picker = VBoxContainer.new()
+	skill_picker.add_theme_constant_override("separation", 8)
+	skill_picker.alignment = BoxContainer.ALIGNMENT_END
+	skill_picker.visible = false
+	br.add_child(skill_picker)
 	var acts := HBoxContainer.new()
 	acts.add_theme_constant_override("separation", 12)
 	acts.alignment = BoxContainer.ALIGNMENT_END
@@ -240,7 +248,7 @@ func _build() -> void:
 	br.add_child(acts)
 	btn_skill = _button("circle", "Skill", "burst", Vector2(100, 100))
 	btn_attack = _button("circle", "Attack", "sword", Vector2(120, 120))
-	btn_skill.pressed.connect(func(): skill_pressed.emit())
+	btn_skill.pressed.connect(_on_skill_button)
 	btn_attack.pressed.connect(func(): attack_pressed.emit())
 	acts.add_child(btn_skill)
 	acts.add_child(btn_attack)
@@ -290,6 +298,33 @@ func _build_result() -> void:
 	rb.add_child(btn_retry)
 	rb.add_child(btn_continue)
 	result_overlay.visible = false
+
+
+## One skill: use it. Several: open the list above the button.
+func _on_skill_button() -> void:
+	if _skills.size() == 1:
+		skill_chosen.emit(0)
+		return
+	if skill_picker.visible:
+		skill_picker.visible = false
+		return
+	for c in skill_picker.get_children():
+		c.queue_free()
+	for i in _skills.size():
+		var sk: Dictionary = _skills[i]
+		var text: String = sk["name"] if sk["cd"] == 0 else "%s  (%d)" % [sk["name"], sk["cd"]]
+		var b = _button("pill", text, "", Vector2(232, 46))
+		b.label_size = 17
+		b.disabled = not sk["enabled"]
+		var idx := i
+		b.pressed.connect(func(): skill_picker.visible = false; skill_chosen.emit(idx))
+		skill_picker.add_child(b)
+	skill_picker.visible = true
+	btn_confirm.visible = false
+
+
+func is_skill_picker_open() -> bool:
+	return skill_picker.visible
 
 
 func _on_speed_toggled(on: bool) -> void:
@@ -394,8 +429,8 @@ func hide_result() -> void:
 	result_overlay.visible = false
 
 
-## cfg keys: player_turn, can_move, move_is_undo, can_act, skill_label, skill_icon,
-##           skill_cd, skill_enabled, can_restart
+## cfg keys: player_turn, can_move, move_is_undo, can_act, can_restart,
+##           skills: [{label, name, icon, cd, enabled}]
 func update_buttons(cfg: Dictionary) -> void:
 	var player_turn: bool = cfg.get("player_turn", false)
 	var undo: bool = cfg.get("move_is_undo", false)
@@ -403,32 +438,22 @@ func update_buttons(cfg: Dictionary) -> void:
 	btn_move.icon = "undo" if undo else "move"
 	btn_move.disabled = not player_turn or not cfg.get("can_move", false)
 	btn_attack.disabled = not player_turn or not cfg.get("can_act", false)
-	btn_skill.label = cfg.get("skill_label", "Skill")
-	btn_skill.icon = cfg.get("skill_icon", "burst")
-	btn_skill.cooldown = cfg.get("skill_cd", 0)
-	btn_skill.disabled = not player_turn or not cfg.get("skill_enabled", false)
+	_skills = cfg.get("skills", [])
+	var any_enabled := false
+	for sk in _skills:
+		any_enabled = any_enabled or sk["enabled"]
+	if _skills.size() == 1:
+		btn_skill.label = _skills[0]["label"]
+		btn_skill.icon = _skills[0]["icon"]
+		btn_skill.cooldown = _skills[0]["cd"]
+	else:
+		btn_skill.label = "Skills"
+		btn_skill.icon = "burst"
+		btn_skill.cooldown = 0
+	btn_skill.disabled = not player_turn or not any_enabled
+	if not player_turn or not any_enabled:
+		skill_picker.visible = false
 	btn_wait.disabled = not player_turn
 	btn_restart.disabled = not cfg.get("can_restart", true)
 	for b in [btn_move, btn_attack, btn_skill, btn_wait, btn_restart]:
 		b.queue_redraw()
-
-
-## Round portrait placeholder (coloured disc + initial) until final art.
-class _Portrait extends Control:
-	var letter := ""
-	var color := Color.WHITE
-	var team := "player"
-
-	func set_unit(p_letter: String, p_color: Color, p_team: String) -> void:
-		letter = p_letter
-		color = p_color
-		team = p_team
-		queue_redraw()
-
-	func _draw() -> void:
-		var c := size * 0.5
-		var r := minf(size.x, size.y) * 0.5
-		draw_circle(c, r, color.darkened(0.1))
-		draw_circle(c + Vector2(-r * 0.2, -r * 0.2), r * 0.55, Color(1, 1, 1, 0.08))
-		draw_arc(c, r - 1.0, 0.0, TAU, 48, Color("ffd27a") if team == "player" else Color("e06a6a"), 2.5, true)
-		draw_string(ThemeDB.fallback_font, Vector2(0, c.y + 9), letter, HORIZONTAL_ALIGNMENT_CENTER, size.x, 26, Color(0.1, 0.08, 0.12))

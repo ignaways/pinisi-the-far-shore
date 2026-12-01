@@ -16,8 +16,8 @@ var spd := 1
 var move := 1
 var range_min := 1
 var range_max := 1
-var skill: Dictionary = {}
-var skill_cd := 0
+var skills: Array = [] # skill dictionaries (see GameData.SKILLS)
+var skill_cds: Array = [] # turns left before each skill can be used again
 var body_color := Color.WHITE
 var cell := Vector2i.ZERO
 var ct := 0
@@ -27,7 +27,7 @@ var is_active := false
 var alive := true
 
 
-func setup(data: Dictionary, unit_team: String, start_cell: Vector2i) -> void:
+func setup(data: Dictionary, unit_team: String, start_cell: Vector2i, skill_list: Array = []) -> void:
 	unit_id = data["id"]
 	display_name = data["name"]
 	job_name = data["job"]
@@ -41,7 +41,10 @@ func setup(data: Dictionary, unit_team: String, start_cell: Vector2i) -> void:
 	move = data["move"]
 	range_min = data["range"][0]
 	range_max = data["range"][1]
-	skill = data.get("skill", {})
+	skills = skill_list.duplicate(true)
+	skill_cds = []
+	for _s in skills:
+		skill_cds.append(0)
 	body_color = Color(data["color"])
 	cell = start_cell
 
@@ -55,13 +58,25 @@ func effective_defense() -> float:
 
 
 func has_skill() -> bool:
-	return not skill.is_empty()
+	return not skills.is_empty()
+
+
+func skill_ready(i: int) -> bool:
+	return i >= 0 and i < skills.size() and skill_cds[i] == 0
+
+
+func any_skill_ready() -> bool:
+	for i in skills.size():
+		if skill_cds[i] == 0:
+			return true
+	return false
 
 
 func start_turn() -> void:
 	guarding = false
-	if skill_cd > 0:
-		skill_cd -= 1
+	for i in skill_cds.size():
+		if skill_cds[i] > 0:
+			skill_cds[i] -= 1
 	queue_redraw()
 
 

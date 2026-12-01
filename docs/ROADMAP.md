@@ -9,8 +9,8 @@ Asumsi kerja 10–15 jam per minggu. **[C]** = dikerjakan Claude, **[A]** = dike
 | --- | --- | --- | --- |
 | 1 | 1–7 Des 2026 | Prototype battle | ✅ Battle bisa dimainkan, tes headless hijau |
 | 2 | 8–14 Des | Fondasi battle & build Android | 🔄 Fitur selesai; tinggal build APK di HP |
-| 3 | 15–21 Des | Mekanik inti | Tangkis tepat waktu, skill Tama, 6 jenis musuh |
-| 4 | 22–28 Des | Sistem cerita | Dialog, alur bab, save/load, layar judul |
+| 3 | 15–21 Des | Mekanik inti | ✅ Tangkis tepat waktu, skill Tama, 6 jenis musuh |
+| 4 | 22–28 Des | Sistem cerita | ✅ Dialog, alur bab, save/load, layar judul |
 | 5 | 29 Des–4 Jan 2027 | Aset Higgsfield | Semua aset final masuk game |
 | 6 | 5–11 Jan | Konten | 5 bab lengkap: map, dialog, bos, 2 ending, audio |
 | 7 | 12–18 Jan | Balancing & closed testing | Build closed test di Play Console |
@@ -25,7 +25,7 @@ Aset baru di-generate setelah ukuran tile, sprite, dan UI pasti, supaya kredit H
 ## Minggu 1 — Prototype battle ✅
 
 - [x] [C] Grid isometrik 9×9, rintangan, pathfinding
-- [x] [C] Urutan giliran CT, Move / Attack / Skill / Wait
+- [x] [C] Urutan giliran CT, Move / Attack / Skill / Standby
 - [x] [C] 4 unit pemain, 3 jenis musuh, AI musuh, mode Auto
 - [x] [C] Tes headless (unit test grid + simulasi AI vs AI)
 - [x] [A] Mencoba gameplay — **oke**
@@ -48,24 +48,24 @@ Aset baru di-generate setelah ukuran tile, sprite, dan UI pasti, supaya kredit H
 
 ## Minggu 3 — Mekanik inti
 
-- [ ] [C] **Tangkis tepat waktu (Parry):** saat unit pemain diserang, tap tepat waktu untuk mengurangi damage; tap sempurna membalas serangan
-- [ ] [C] Pengaturan tingkat kesulitan timing (Easy / Normal) untuk aksesibilitas
-- [ ] [C] Skill Tama dari kru: skill baru terbuka setiap kali seorang kru berdamai
-- [ ] [C] Sistem status (pinned, guard, dan 1–2 status baru)
-- [ ] [C] 6 jenis musuh total, termasuk pola serangan bos dasar
-- [ ] [C] AI lebih cerdas: fokus ke target lemah, menjaga healer
+- [x] [C] **Tangkis tepat waktu (Parry):** saat unit pemain diserang, tap tepat waktu untuk mengurangi damage (Good = ½ damage); tap sempurna membalas serangan (Perfect = 0 damage + counter)
+- [x] [C] Pengaturan tingkat kesulitan timing (Easy / Normal) untuk aksesibilitas
+- [x] [C] Skill Tama dari kru: Kindled Mend (Maren), Steadfast (Kael), Tide Pin (Oren); unit bisa punya banyak skill (daftar skill di HUD)
+- [x] [C] Sistem status (pinned, guard) + tipe skill baru: drain (menyerap HP)
+- [x] [C] 6 jenis musuh: Drowned, Brine Spitter, Barnacle Hulk, Fog Wraith, Tide Siren (heal), Lantern Eater (drain). Pola bos → minggu 6
+- [x] [C] AI lebih cerdas: fokus ke target lemah, mengincar healer pemain, musuh healer menyembuhkan sekutu
 - [ ] [A] Tes rasa parry di HP: terlalu mudah atau sulit?
 
 **Selesai jika:** pertempuran terasa tegang dan parry terasa memuaskan.
 
 ## Minggu 4 — Sistem cerita
 
-- [ ] [C] Sistem dialog: portrait, nama, ekspresi, teks bertahap, skip
-- [ ] [C] Format naskah dialog dalam file data (mudah ditulis dan diedit)
-- [ ] [C] Cutscene sederhana: gerak karakter, fade, perubahan latar
-- [ ] [C] Peta laut sebagai pemilih bab, dengan bab yang terbuka bertahap
-- [ ] [C] Save/load otomatis per bab, menu pengaturan (volume, kecepatan teks)
-- [ ] [C] Layar judul
+- [x] [C] Sistem dialog: portrait, nama, teks bertahap, skip (ekspresi disimpan untuk portrait final)
+- [x] [C] Format naskah dialog di `scripts/data/story_data.gd` (draf prolog + bab 1)
+- [x] [C] Cutscene sederhana: fade dan perubahan latar (gerak karakter → bersama aset final)
+- [x] [C] Peta laut sebagai pemilih bab, dengan bab yang terbuka bertahap
+- [x] [C] Save/load otomatis per bab, menu pengaturan (volume, kecepatan teks, timing tangkis)
+- [x] [C] Layar judul (Continue / New Game / Settings)
 - [ ] [A] Review alur bab dan finalisasi pertanyaan terbuka di story bible
 
 **Selesai jika:** pemain bisa main dari layar judul → prolog → bab 1 → kembali ke peta, dengan aset sementara.
