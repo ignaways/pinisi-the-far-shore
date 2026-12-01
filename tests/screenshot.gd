@@ -38,7 +38,8 @@ func _start() -> void:
 			gs.save_path = "user://shot_save.json"
 			gs.reset()
 			if scenario == "seamap":
-				gs.chapters_done = ["prologue"]
+				gs.chapters_done = ["prologue", "ch1"]
+				gs.location = "ch1"
 		node = load("res://scenes/main.tscn").instantiate()
 		root.add_child(node)
 		return
@@ -54,7 +55,8 @@ func _start() -> void:
 func _stage() -> bool:
 	match scenario:
 		"seamap":
-			node.show_sea_map("Prologue cleared. Progress saved.")
+			node.show_sea_map("Banda cleared. Progress saved. Tama learned Kindled Mend.")
+			node.current.select("ch2")
 			return true
 		"dialog":
 			var d = load("res://scripts/story/dialog_player.gd").new()
@@ -64,7 +66,7 @@ func _stage() -> bool:
 				d.advance()
 				d.advance()
 			return true
-		"title":
+		"title", "auto":
 			return true
 	if not ("state" in node) or node.state != node.State.MENU:
 		return false

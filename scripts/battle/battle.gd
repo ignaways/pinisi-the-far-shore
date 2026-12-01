@@ -17,12 +17,17 @@ const CT_READY := 100
 const MAX_TURNS := 400
 const DMG_VARIANCE := 0.1
 
-const COL_SEA := Color("27365a")
-const COL_SEA_EDGE := Color("3a5580")
-const COL_WATER_TILE := Color("355a86")
-const COL_TILE := Color("8a7a8f")
 const COL_EDGE := Color(1, 1, 1, 0.07)
-const COL_ROCK := Color("6e617d")
+const DEFAULT_PALETTE := {"tile": "8a7a8f", "rock": "6e617d", "sea": "27365a", "water": "355a86",
+	"sky": ["191329", "33244a", "6b3f58", "b86d55"]}
+
+# Board colours, set per map from its palette.
+var COL_TILE := Color("8a7a8f")
+var COL_ROCK := Color("6e617d")
+var COL_SEA := Color("27365a")
+var COL_SEA_EDGE := Color("3a5580")
+var COL_WATER_TILE := Color("355a86")
+var backdrop: TextureRect
 const COL_MOVE := Color(0.35, 0.6, 1.0, 0.45)
 const COL_RANGE := Color(1.0, 0.45, 0.45, 0.18)
 const COL_TARGET := Color(1.0, 0.35, 0.35, 0.55)
@@ -118,21 +123,37 @@ func _make_backdrop() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = -1
 	add_child(layer)
+	backdrop = TextureRect.new()
+	backdrop.stretch_mode = TextureRect.STRETCH_SCALE
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(backdrop)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_apply_palette(DEFAULT_PALETTE)
+
+
+func _apply_palette(pal: Dictionary) -> void:
+	COL_TILE = Color(pal.get("tile", DEFAULT_PALETTE["tile"]))
+	COL_ROCK = Color(pal.get("rock", DEFAULT_PALETTE["rock"]))
+	COL_SEA = Color(pal.get("sea", DEFAULT_PALETTE["sea"]))
+	COL_SEA_EDGE = COL_SEA.lightened(0.18)
+	COL_WATER_TILE = Color(pal.get("water", DEFAULT_PALETTE["water"]))
+	var sky: Array = pal.get("sky", DEFAULT_PALETTE["sky"])
 	var g := Gradient.new()
-	g.offsets = PackedFloat32Array([0.0, 0.5, 0.82, 1.0])
-	g.colors = PackedColorArray([Color("191329"), Color("33244a"), Color("6b3f58"), Color("b86d55")])
+	var offs := PackedFloat32Array()
+	var cols := PackedColorArray()
+	for i in sky.size():
+		offs.append([0.0, 0.5, 0.82, 1.0][i] if sky.size() == 4 else float(i) / (sky.size() - 1))
+		cols.append(Color(sky[i]))
+	g.offsets = offs
+	g.colors = cols
 	var tex := GradientTexture2D.new()
 	tex.gradient = g
 	tex.fill_from = Vector2(0.5, 0.0)
 	tex.fill_to = Vector2(0.5, 1.0)
 	tex.width = 8
 	tex.height = 256
-	var rect := TextureRect.new()
-	rect.texture = tex
-	rect.stretch_mode = TextureRect.STRETCH_SCALE
-	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(rect)
-	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if backdrop != null:
+		backdrop.texture = tex
 
 
 func load_map(index: int) -> void:
@@ -146,6 +167,7 @@ func setup_battle(map: Dictionary) -> void:
 	units.clear()
 	active = null
 	current_map = map
+	_apply_palette(map.get("palette", DEFAULT_PALETTE))
 	grid = Grid.new()
 	grid.load_layout(map["layout"])
 	_layout_board()

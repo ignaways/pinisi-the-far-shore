@@ -107,11 +107,13 @@ const ENEMY_UNITS := {
 }
 
 ## Battle maps. Layout: "." floor, "#" block, "~" water.
+## `palette`: board colours (tile, rock, sea, water) and sky gradient, top to bottom.
 ## Rows are y (top to bottom), columns are x. Spawn cells are [x, y].
 ## The order here is also the order of "Continue" in standalone battle mode.
 const MAPS := [
 	{
 		"id": "lantern_deck",
+		"palette": {"tile": "8a6a52", "rock": "5a4436", "sea": "1f2f55", "water": "2f4e7a", "sky": ["191329", "33244a", "6b3f58", "b86d55"]},
 		"name": "The Lantern Ship",
 		"objective": "Drive the Drowned off the deck.",
 		"layout": [
@@ -140,6 +142,7 @@ const MAPS := [
 	},
 	{
 		"id": "banda_shore",
+		"palette": {"tile": "7f8a66", "rock": "6a6450", "sea": "24384f", "water": "34607a", "sky": ["1a2124", "34402f", "6f5a3c", "b07a4a"]},
 		"name": "Banda Shore",
 		"objective": "Defeat all the Drowned.",
 		"layout": [
@@ -168,7 +171,38 @@ const MAPS := [
 		],
 	},
 	{
+		"id": "morotai_walls",
+		"palette": {"tile": "7c8088", "rock": "565a66", "sea": "1e2a40", "water": "2f4a66", "sky": ["0f1420", "1e2738", "3b4458", "6a6a7a"]},
+		"name": "Morotai Walls",
+		"objective": "Break through the empty armour.",
+		"layout": [
+			".........",
+			".##...##.",
+			".#.....#.",
+			".........",
+			"...#.#...",
+			".........",
+			".#.....#.",
+			".##...##.",
+			".........",
+		],
+		"players": [
+			{"id": "tama", "cell": [4, 8]},
+			{"id": "kael", "cell": [3, 8]},
+			{"id": "maren", "cell": [5, 8]},
+			{"id": "oren", "cell": [4, 7]},
+		],
+		"enemies": [
+			{"id": "hulk", "cell": [4, 0]},
+			{"id": "drowned", "cell": [3, 1]},
+			{"id": "drowned", "cell": [5, 1]},
+			{"id": "spitter", "cell": [0, 0]},
+			{"id": "wraith", "cell": [8, 0]},
+		],
+	},
+	{
 		"id": "kei_shallows",
+		"palette": {"tile": "b8a888", "rock": "8a7f6a", "sea": "1f4a5e", "water": "3a8aa0", "sky": ["13233a", "22405a", "4f7f8a", "c49a6a"]},
 		"name": "Kei Shallows",
 		"objective": "Defeat all the Drowned.",
 		"layout": [
@@ -199,34 +233,55 @@ const MAPS := [
 	},
 ]
 
-## Chapters in story order. Steps run in sequence: {"dialog": id} or {"battle": map id}.
-## `teaches_tama`: skill Tama learns when this chapter is completed.
-## `pos`: island position on the sea map (0..1 of the screen).
+## Chapters. Steps run in sequence: {"dialog": id} or {"battle": map id}.
+## `requires`: chapters that must be cleared first, so Banda, Morotai and Kei
+##   can be sailed to in any order after the prologue.
+## `owner`: crew member whose regret the island holds (story_data character id).
+## `teaches_tama`: skill Tama learns when this chapter is cleared.
+## `theme`: look of the island on the sea map. `pos`: position on the map (0..1).
 const CHAPTERS := [
 	{
 		"id": "prologue", "title": "Prologue", "name": "The Lantern Ship", "playable": true,
-		"pos": [0.13, 0.62],
+		"requires": [], "theme": "ship", "pos": [0.12, 0.56],
+		"blurb": "Wake on the deck of the Lantern Ship and meet its crew.",
 		"steps": [{"dialog": "prologue_intro"}, {"battle": "lantern_deck"}, {"dialog": "prologue_outro"}],
 	},
 	{
-		"id": "ch1", "title": "Chapter 1", "name": "Banda", "playable": true, "teaches_tama": "kindled_mend",
-		"pos": [0.3, 0.36],
+		"id": "ch1", "title": "Banda", "name": "The Spice Garden", "playable": true, "crew": true,
+		"requires": ["prologue"], "owner": "maren", "teaches_tama": "kindled_mend",
+		"theme": "spice", "pos": [0.3, 0.27],
+		"blurb": "A house of medicine swallowed by roots. Maren's island.",
 		"steps": [{"dialog": "ch1_intro"}, {"battle": "banda_shore"}, {"dialog": "ch1_outro"}],
 	},
 	{
-		"id": "ch2", "title": "Chapter 2", "name": "Morotai", "playable": false, "teaches_tama": "steadfast",
-		"pos": [0.47, 0.64], "steps": [],
+		"id": "ch2", "title": "Morotai", "name": "The Rain Fortress", "playable": true, "crew": true,
+		"requires": ["prologue"], "owner": "kael", "teaches_tama": "steadfast",
+		"theme": "fort", "pos": [0.46, 0.6],
+		"blurb": "An old fortress where the rain never stops. Kael's island.",
+		"steps": [{"dialog": "ch2_intro"}, {"battle": "morotai_walls"}, {"dialog": "ch2_outro"}],
 	},
 	{
-		"id": "ch3", "title": "Chapter 3", "name": "Kei", "playable": false, "teaches_tama": "tide_pin",
-		"pos": [0.62, 0.34], "steps": [],
+		"id": "ch3", "title": "Kei", "name": "The Drowned Village", "playable": true, "crew": true,
+		"requires": ["prologue"], "owner": "oren", "teaches_tama": "tide_pin",
+		"theme": "shallows", "pos": [0.61, 0.28],
+		"blurb": "A fishing village under clear water. Oren's island.",
+		"steps": [{"dialog": "ch3_intro"}, {"battle": "kei_shallows"}, {"dialog": "ch3_outro"}],
 	},
 	{
-		"id": "ch4", "title": "Chapter 4", "name": "Weh", "playable": false,
-		"pos": [0.76, 0.62], "steps": [],
+		"id": "ch4", "title": "Weh", "name": "Point Zero", "playable": false,
+		"requires": ["ch1", "ch2", "ch3"], "owner": "lira",
+		"theme": "harbor", "pos": [0.78, 0.47],
+		"blurb": "A harbour frozen on the morning before the storm.",
+		"steps": [],
 	},
 	{
-		"id": "final", "title": "Final", "name": "Seram", "playable": false,
-		"pos": [0.88, 0.32], "steps": [],
+		"id": "final", "title": "Seram", "name": "The Last Fog", "playable": false,
+		"requires": ["ch4"], "owner": "ferryman",
+		"theme": "dark", "pos": [0.91, 0.22],
+		"blurb": "The Ferryman waits where the fog is thickest.",
+		"steps": [],
 	},
 ]
+
+## Plays once, right after the second crew island is cleared (any order).
+const MIDPOINT := {"after_crew_cleared": 2, "dialog": "twist", "flag": "twist_seen"}

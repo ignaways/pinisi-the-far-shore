@@ -64,6 +64,10 @@ Aset baru di-generate setelah ukuran tile, sprite, dan UI pasti, supaya kredit H
 - [x] [C] Format naskah dialog di `scripts/data/story_data.gd` (draf prolog + bab 1)
 - [x] [C] Cutscene sederhana: fade dan perubahan latar (gerak karakter → bersama aset final)
 - [x] [C] Peta laut sebagai pemilih bab, dengan bab yang terbuka bertahap
+- [x] [C] Peta laut hidup: ombak, kabut, bintang, pulau bertema, kapal berlayar, kartu info bab, daftar kru
+- [x] [C] Urutan bebas: setelah prolog, Banda/Morotai/Kei bisa dimainkan dengan urutan apa pun; Weh terbuka setelah ketiganya
+- [x] [C] Twist muncul setelah pulau kru kedua (urutan mana pun)
+- [x] [C] Ditarik maju dari minggu 6: draf dialog & map Morotai, dialog Kei, palet warna per map
 - [x] [C] Save/load otomatis per bab, menu pengaturan (volume, kecepatan teks, timing tangkis)
 - [x] [C] Layar judul (Continue / New Game / Settings)
 - [ ] [A] Review alur bab dan finalisasi pertanyaan terbuka di story bible

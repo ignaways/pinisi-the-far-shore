@@ -79,6 +79,7 @@ func play_chapter(id: String) -> void:
 				b.anim_speed = 0.0
 				b.rng_seed = 7
 				b.auto_continue = true
+				b.parry_override = "perfect" # tests check the flow, not the balance
 			_swap(b)
 			var result: String = await b.story_done
 			if result != "victory":
@@ -86,7 +87,19 @@ func play_chapter(id: String) -> void:
 				return
 	var first_time: bool = not gs.is_done(id)
 	gs.complete_chapter(id)
+	gs.set_location(id)
 	var msg := "%s cleared. Progress saved." % ch["title"]
 	if first_time and ch.has("teaches_tama"):
 		msg += " Tama learned %s." % GameData.SKILLS[ch["teaches_tama"]]["name"]
+	# Midpoint twist: after the second crew island, whichever two they were.
+	var mid: Dictionary = GameData.MIDPOINT
+	if ch.get("crew", false) and gs.crew_cleared() >= mid["after_crew_cleared"] and not gs.has_flag(mid["flag"]):
+		var d = DialogPlayer.new()
+		d.instant = fast_mode
+		_swap(d)
+		d.play(StoryData.DIALOGS[mid["dialog"]])
+		if fast_mode:
+			d.call_deferred("skip_all")
+		await d.finished
+		gs.set_flag(mid["flag"])
 	show_sea_map(msg)

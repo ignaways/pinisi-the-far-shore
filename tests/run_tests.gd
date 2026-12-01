@@ -29,6 +29,7 @@ var sim_map := 0
 var per_map: Array = []
 var special_left: Array = ["parry", "skills"]
 var gs = null
+var story_finished := false
 
 
 func _initialize() -> void:
@@ -68,14 +69,18 @@ func _process(_delta: float) -> bool:
 				_fail_phase("player turn reached")
 				_start_story()
 		"story":
-			if gs != null and gs.is_done("prologue"):
-				_check(node.current.get_script() == SeaMapScript, "prologue ends back on the sea map")
-				_check(gs.tama_extra_skills().is_empty(), "prologue teaches no skill yet")
+			if story_finished:
+				_check(gs.is_done("prologue") and gs.is_done("ch3") and gs.is_done("ch2"), "prologue, then Kei, then Morotai: islands in any order")
+				_check(node.current.get_script() == SeaMapScript, "each chapter ends back on the sea map")
+				_check(gs.tama_extra_skills() == ["steadfast", "tide_pin"], "Tama learns from the crew whose islands were cleared")
+				_check(gs.has_flag("twist_seen"), "the midpoint twist plays after the second crew island")
+				_check(gs.location == "ch2", "the ship stays anchored at the last island")
+				_check(gs.is_open("ch1") and not gs.is_reachable("ch4"), "Banda is still open; Weh waits for all three")
 				node.queue_free()
 				node = null
 				_start_special()
-			elif frames > 20000:
-				_fail_phase("prologue plays from start to finish")
+			elif frames > 60000:
+				_fail_phase("story chapters play from start to finish")
 				_start_special()
 		"special":
 			if node.finished:
@@ -208,6 +213,7 @@ func _test_save_load() -> void:
 	a.reset()
 	_check(a.is_open("prologue") and not a.is_open("ch1"), "only the prologue is open on a new game")
 	a.complete_chapter("prologue")
+	_check(a.is_open("ch1") and a.is_open("ch2") and a.is_open("ch3"), "after the prologue, all three crew islands open at once")
 	a.complete_chapter("ch1")
 	a.settings["text_speed"] = "fast"
 	a.save_game()
@@ -216,7 +222,10 @@ func _test_save_load() -> void:
 	_check(b.load_game(), "save file loads")
 	_check(b.chapters_done == ["prologue", "ch1"] and b.settings["text_speed"] == "fast", "progress and settings survive a reload")
 	_check(b.tama_extra_skills() == ["kindled_mend"], "finishing Banda teaches Tama Kindled Mend")
-	_check(not b.is_open("ch2"), "chapters still in development stay closed")
+	_check(not b.is_reachable("ch4"), "Weh stays locked until Banda, Morotai and Kei are cleared")
+	b.complete_chapter("ch2")
+	b.complete_chapter("ch3")
+	_check(b.is_reachable("ch4") and not b.is_open("ch4"), "Weh becomes reachable but is still in development")
 	a.free()
 	b.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SAVE))
@@ -310,7 +319,13 @@ func _start_story() -> void:
 	node = MainScene.instantiate()
 	node.fast_mode = true
 	root.add_child(node)
-	node.play_chapter.call_deferred("prologue")
+	_story_chain.call_deferred()
+
+
+func _story_chain() -> void:
+	for id in ["prologue", "ch3", "ch2"]:
+		await node.play_chapter(id)
+	story_finished = true
 
 
 # --- 4. Special battles ----------------------------------------------------------

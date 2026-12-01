@@ -24,7 +24,7 @@ Status: **minggu 3–4 selesai** — tangkis tepat waktu, 6 musuh, skill Tama, d
 - Setelah bergerak tapi sebelum beraksi, tombol Move berubah jadi **Undo**.
 - Tap unit mana pun (badannya juga bisa) untuk melihat kartunya di kiri bawah.
 - **Speed x2**: percepat giliran musuh. **Auto**: pihak pemain dimainkan AI. **Restart**: ulang pertempuran.
-- Setelah menang, **Continue** membawa ke map berikutnya (Banda Shore → Kei Shallows).
+- Di peta laut, tap pulau untuk melihat kartunya lalu **Set Sail**. Setelah prolog, Banda, Morotai, dan Kei bebas dipilih urutannya; Weh terbuka setelah ketiganya.
 
 | Unit | Job | Skill |
 | --- | --- | --- |
