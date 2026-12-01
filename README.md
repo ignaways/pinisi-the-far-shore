@@ -4,7 +4,7 @@ Tactical RPG turn-based untuk Android (Godot 4.3). Seorang pemuda bernama Tama
 berlayar bersama kru arwah di Dusk Sea, membantu mereka berdamai dengan
 penyesalan sebelum sampai ke The Far Shore.
 
-Status: **prototype battle (minggu 1)**, masih memakai aset sementara yang digambar lewat kode.
+Status: **fondasi battle (minggu 2)**, masih memakai aset sementara yang digambar lewat kode.
 
 ## Menjalankan
 
@@ -17,8 +17,11 @@ Status: **prototype battle (minggu 1)**, masih memakai aset sementara yang digam
   Urutan giliran berikutnya ditampilkan di kiri atas.
 - Dalam satu giliran: **Move** sekali dan **Attack/Skill** sekali, urutannya bebas. **Wait** mengakhiri giliran.
   Kalau giliran diakhiri tanpa bergerak atau beraksi, giliran berikutnya datang lebih cepat.
+- Saat memilih target: tap sekali untuk melihat **preview damage/heal**, tap lagi (atau **Confirm**) untuk eksekusi.
+- Setelah bergerak tapi sebelum beraksi, tombol Move berubah jadi **Undo**.
 - Tap unit mana pun untuk melihat stat-nya.
-- **Auto**: pihak pemain dimainkan AI. **Restart**: ulang pertempuran.
+- **Speed x2**: percepat giliran musuh. **Auto**: pihak pemain dimainkan AI. **Restart**: ulang pertempuran.
+- Setelah menang, **Continue** membawa ke map berikutnya (Banda Shore → Kei Shallows).
 
 | Unit | Job | Skill |
 | --- | --- | --- |
@@ -39,18 +42,19 @@ pertempuran yang macet, dan mengecek balance (win rate pemain).
 Screenshot (butuh display, misalnya `xvfb-run` di Linux):
 
 ```bash
-xvfb-run -a godot --path . --script res://tests/screenshot.gd -- out=/tmp/shot.png frames=90
+xvfb-run -a godot --path . --resolution 1600x720 --script res://tests/screenshot.gd -- out=/tmp/shot.png frames=90 map=1 scenario=forecast
 ```
 
 ## Struktur
 
 ```
 scenes/battle/battle.tscn      Scene pertempuran
-scripts/battle/battle.gd       Alur giliran, input, UI, rendering
+scripts/battle/battle.gd       Alur giliran, input, rendering papan
+scripts/battle/battle_hud.gd   Tombol, info, forecast, layar hasil
 scripts/battle/battle_grid.gd  Grid isometrik, pathfinding, jangkauan
 scripts/battle/battle_unit.gd  Unit dan gambar placeholder
 scripts/battle/battle_ai.gd    AI musuh (dan mode Auto)
-scripts/data/game_data.gd      Data unit, skill, dan map
+scripts/data/game_data.gd      Data unit, skill, dan map (layout teks: . lantai, # blok, ~ air)
 tests/                         Tes headless dan screenshot
 ```
 

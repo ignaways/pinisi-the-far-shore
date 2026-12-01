@@ -7,13 +7,40 @@ const DIRS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), 
 
 var width: int
 var height: int
-var obstacles: Dictionary = {} # Vector2i -> true
+var obstacles: Dictionary = {} # Vector2i -> true (not walkable)
+var terrain: Dictionary = {} # Vector2i -> "block" | "water" (drawing only)
 var origin: Vector2 = Vector2.ZERO
 
 
 func _init(w: int = 9, h: int = 9) -> void:
 	width = w
 	height = h
+
+
+## Builds the grid from layout rows: "." floor, "#" block, "~" water.
+## Row index is y, column index is x.
+func load_layout(rows: Array) -> void:
+	height = rows.size()
+	width = 0
+	for r in rows:
+		width = maxi(width, String(r).length())
+	obstacles.clear()
+	terrain.clear()
+	for y in height:
+		var row: String = rows[y]
+		for x in row.length():
+			var ch := row[x]
+			var c := Vector2i(x, y)
+			if ch == "#":
+				obstacles[c] = true
+				terrain[c] = "block"
+			elif ch == "~":
+				obstacles[c] = true
+				terrain[c] = "water"
+
+
+func terrain_at(c: Vector2i) -> String:
+	return terrain.get(c, "block" if obstacles.has(c) else "floor")
 
 
 func in_bounds(c: Vector2i) -> bool:

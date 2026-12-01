@@ -59,23 +59,66 @@ const ENEMY_UNITS := {
 	},
 }
 
-## Prototype skirmish on a 9x9 flat isometric grid.
-const PROTOTYPE_MAP := {
-	"name": "Banda Shore (prototype)",
-	"width": 9,
-	"height": 9,
-	"obstacles": [[3, 3], [5, 5], [3, 5], [5, 3], [1, 4], [7, 4], [4, 1], [4, 7]],
-	"players": [
-		{"id": "tama", "cell": [2, 7]},
-		{"id": "kael", "cell": [1, 6]},
-		{"id": "maren", "cell": [0, 8]},
-		{"id": "oren", "cell": [1, 8]},
-	],
-	"enemies": [
-		{"id": "drowned", "cell": [6, 1]},
-		{"id": "drowned", "cell": [7, 2]},
-		{"id": "spitter", "cell": [8, 0]},
-		{"id": "hulk", "cell": [7, 0]},
-		{"id": "drowned", "cell": [8, 2]},
-	],
-}
+## Battle maps, in play order. Layout: "." floor, "#" block, "~" water.
+## Rows are y (top to bottom), columns are x. Spawn cells are [x, y].
+const MAPS := [
+	{
+		"id": "banda_shore",
+		"name": "Banda Shore",
+		"objective": "Defeat all the Drowned.",
+		"layout": [
+			".........",
+			"....#....",
+			".........",
+			"...#.#...",
+			".#.....#.",
+			"...#.#...",
+			".........",
+			"....#....",
+			".........",
+		],
+		"players": [
+			{"id": "tama", "cell": [2, 7]},
+			{"id": "kael", "cell": [1, 6]},
+			{"id": "maren", "cell": [0, 8]},
+			{"id": "oren", "cell": [1, 8]},
+		],
+		"enemies": [
+			{"id": "drowned", "cell": [6, 1]},
+			{"id": "drowned", "cell": [7, 2]},
+			{"id": "spitter", "cell": [8, 0]},
+			{"id": "hulk", "cell": [7, 0]},
+			{"id": "drowned", "cell": [8, 2]},
+		],
+	},
+	{
+		"id": "kei_shallows",
+		"name": "Kei Shallows",
+		"objective": "Defeat all the Drowned.",
+		"layout": [
+			".........",
+			"..#...#..",
+			".........",
+			"~~.~~~.~~",
+			"~~.~~~.~~",
+			".........",
+			".#.....#.",
+			".........",
+			".........",
+		],
+		"players": [
+			{"id": "tama", "cell": [4, 7]},
+			{"id": "kael", "cell": [3, 7]},
+			{"id": "maren", "cell": [4, 8]},
+			{"id": "oren", "cell": [5, 8]},
+		],
+		"enemies": [
+			{"id": "drowned", "cell": [2, 0]},
+			{"id": "drowned", "cell": [6, 0]},
+			{"id": "spitter", "cell": [3, 1]},
+			{"id": "spitter", "cell": [5, 1]},
+			{"id": "hulk", "cell": [4, 0]},
+			{"id": "drowned", "cell": [8, 1]},
+		],
+	},
+]

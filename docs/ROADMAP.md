@@ -8,7 +8,7 @@ Asumsi kerja 10–15 jam per minggu. **[C]** = dikerjakan Claude, **[A]** = dike
 | Minggu | Tanggal | Fase | Hasil akhir minggu |
 | --- | --- | --- | --- |
 | 1 | 1–7 Des 2026 | Prototype battle | ✅ Battle bisa dimainkan, tes headless hijau |
-| 2 | 8–14 Des | Fondasi battle & build Android | APK prototype jalan di HP |
+| 2 | 8–14 Des | Fondasi battle & build Android | 🔄 Fitur selesai; tinggal build APK di HP |
 | 3 | 15–21 Des | Mekanik inti | Tangkis tepat waktu, skill Tama, 6 jenis musuh |
 | 4 | 22–28 Des | Sistem cerita | Dialog, alur bab, save/load, layar judul |
 | 5 | 29 Des–4 Jan 2027 | Aset Higgsfield | Semua aset final masuk game |
@@ -32,12 +32,12 @@ Aset baru di-generate setelah ukuran tile, sprite, dan UI pasti, supaya kredit H
 
 ## Minggu 2 — Fondasi battle & build Android
 
-- [ ] [C] Preview damage dan heal sebelum konfirmasi target
-- [ ] [C] Undo gerakan (sebelum beraksi)
-- [ ] [C] Tombol percepat giliran musuh (x2)
-- [ ] [C] Layar hasil pertempuran (menang/kalah, lanjut/ulang)
-- [ ] [C] Map dibaca dari data, siap untuk banyak map
-- [ ] [C] Layout menyesuaikan rasio layar HP (16:9 sampai 20:9)
+- [x] [C] Preview damage dan heal sebelum konfirmasi target (tap 1x pilih, tap 2x / Confirm untuk eksekusi)
+- [x] [C] Undo gerakan (sebelum beraksi)
+- [x] [C] Tombol percepat giliran musuh (Speed x2)
+- [x] [C] Layar hasil pertempuran (menang/kalah, Retry/Continue)
+- [x] [C] Map dibaca dari layout teks di data (2 map: Banda Shore, Kei Shallows dengan air)
+- [x] [C] Layout menyesuaikan rasio layar HP (16:9 sampai 20:9) dan safe area/notch
 - [ ] [A] Export preset Android dan keystore (seperti Balokita)
 - [ ] [A] Install APK ke HP, cek ukuran tombol dan keterbacaan teks
 

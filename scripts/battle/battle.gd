@@ -1,20 +1,23 @@
 extends Node2D
-## Battle controller: turn order (CT), player input, enemy AI, UI and rendering.
-## Prototype: placeholder art drawn in code, one skirmish map.
+## Battle controller: turn order (CT), player input, enemy AI and board rendering.
+## UI lives in battle_hud.gd; data (units, maps) in game_data.gd.
 
 signal battle_finished(result: String)
 
 const Grid = preload("res://scripts/battle/battle_grid.gd")
 const Unit = preload("res://scripts/battle/battle_unit.gd")
 const AI = preload("res://scripts/battle/battle_ai.gd")
+const Hud = preload("res://scripts/battle/battle_hud.gd")
 const GameData = preload("res://scripts/data/game_data.gd")
 
 enum State { BUSY, MENU, MOVE, TARGET, ENDED }
 
 const CT_READY := 100
 const MAX_TURNS := 400
+const DMG_VARIANCE := 0.1
 
 const COL_WATER := Color("2a3b5c")
+const COL_WATER_TILE := Color("34507a")
 const COL_TILE_A := Color("4a3f63")
 const COL_TILE_B := Color("54476f")
 const COL_EDGE := Color("7a6a99")
@@ -24,6 +27,7 @@ const COL_MOVE := Color(0.35, 0.6, 1.0, 0.45)
 const COL_RANGE := Color(1.0, 0.45, 0.45, 0.18)
 const COL_TARGET := Color(1.0, 0.35, 0.35, 0.55)
 const COL_ALLY_TARGET := Color(0.4, 1.0, 0.5, 0.5)
+const COL_SELECTED := Color(1.0, 0.85, 0.4, 0.75)
 const COL_ACTIVE := Color("ffd27a")
 
 ## When true the player side is also controlled by the AI (for testing).
@@ -34,33 +38,28 @@ const COL_ACTIVE := Color("ffd27a")
 @export var rng_seed := 0
 ## Print the battle log to stdout.
 @export var verbose := false
+## Index into GameData.MAPS to start with.
+@export var map_index := 0
 
 var grid: Grid
+var hud: Hud
 var units: Array = []
 var active = null
 var state := State.BUSY
 var has_moved := false
 var has_acted := false
+var move_origin := Vector2i.ZERO
 var pending_action := ""
+var selected_target := Vector2i(-1, -1)
 var highlight: Dictionary = {} # Vector2i -> Color
 var target_cells: Dictionary = {} # Vector2i -> true
+var fast_ai_turns := false
 var finished := false
 var result := ""
 var turn_count := 0
 var rng := RandomNumberGenerator.new()
 var log_lines: Array = []
-
-var ui_layer: CanvasLayer
-var info_label: Label
-var order_label: Label
-var log_label: Label
-var banner_label: Label
-var btn_move: Button
-var btn_attack: Button
-var btn_skill: Button
-var btn_wait: Button
-var btn_auto: Button
-var btn_restart: Button
+var current_map: Dictionary = {}
 
 
 func _ready() -> void:
@@ -69,21 +68,38 @@ func _ready() -> void:
 		rng.seed = rng_seed
 	else:
 		rng.randomize()
-	_build_ui()
-	setup_battle(GameData.PROTOTYPE_MAP)
+	hud = Hud.new()
+	add_child(hud)
+	hud.move_pressed.connect(_on_move_pressed)
+	hud.attack_pressed.connect(_on_attack_pressed)
+	hud.skill_pressed.connect(_on_skill_pressed)
+	hud.wait_pressed.connect(_on_wait_pressed)
+	hud.confirm_pressed.connect(_on_confirm_pressed)
+	hud.auto_toggled.connect(_on_auto_toggled)
+	hud.speed_toggled.connect(func(on): fast_ai_turns = on)
+	hud.restart_pressed.connect(_on_restart_pressed)
+	hud.retry_pressed.connect(func(): load_map(map_index))
+	hud.continue_pressed.connect(func(): load_map((map_index + 1) % GameData.MAPS.size()))
+	get_viewport().size_changed.connect(_layout_board)
+	load_map(map_index)
 
 
 # --- Setup -----------------------------------------------------------------
+
+func load_map(index: int) -> void:
+	map_index = clampi(index, 0, GameData.MAPS.size() - 1)
+	setup_battle(GameData.MAPS[map_index])
+
 
 func setup_battle(map: Dictionary) -> void:
 	for u in units:
 		u.queue_free()
 	units.clear()
 	active = null
-	grid = Grid.new(map["width"], map["height"])
-	grid.origin = Vector2(640, 150)
-	for o in map["obstacles"]:
-		grid.obstacles[Vector2i(o[0], o[1])] = true
+	current_map = map
+	grid = Grid.new()
+	grid.load_layout(map["layout"])
+	_layout_board()
 	for spawn in map["players"]:
 		_spawn(GameData.PLAYER_UNITS[spawn["id"]], "player", Vector2i(spawn["cell"][0], spawn["cell"][1]))
 	var counts := {}
@@ -99,9 +115,9 @@ func setup_battle(map: Dictionary) -> void:
 	log_lines.clear()
 	state = State.BUSY
 	_clear_highlight()
-	if banner_label:
-		banner_label.visible = false
-	_log("%s — defeat all the Drowned." % map["name"])
+	hud.hide_result()
+	hud.hide_forecast()
+	_log("%s — %s" % [map["name"], map["objective"]])
 	call_deferred("_next_turn")
 
 
@@ -115,7 +131,21 @@ func _spawn(data: Dictionary, team: String, cell: Vector2i) -> void:
 	units.append(u)
 
 
-# --- Queries (also used by the AI) ------------------------------------------
+## Centres the board in the space between the top HUD and the bottom bar.
+func _layout_board() -> void:
+	if grid == null:
+		return
+	var vp := get_viewport_rect().size
+	var board_h := (grid.width + grid.height - 2) * Grid.TILE_H * 0.5
+	var top_space := 100.0 # room for unit heads + HP bars above the top tile
+	var free_h := vp.y - Hud.BOTTOM_BAR_H - top_space
+	grid.origin = Vector2(vp.x * 0.5, top_space + maxf(0.0, (free_h - board_h) * 0.5))
+	for u in units:
+		u.position = grid.grid_to_world(u.cell)
+	queue_redraw()
+
+
+# --- Queries (also used by the AI and tests) --------------------------------
 
 func other_team(team: String) -> String:
 	return "enemy" if team == "player" else "player"
@@ -174,17 +204,62 @@ func action_targets(u, action: String, from_cell: Vector2i) -> Array:
 	return out
 
 
+func _raw_damage(attacker, defender, power: float) -> float:
+	return attacker.atk * power - defender.effective_defense() * 0.6
+
+
 func expected_damage(attacker, defender, power: float) -> int:
-	return maxi(1, roundi(attacker.atk * power - defender.effective_defense() * 0.6))
+	return maxi(1, roundi(_raw_damage(attacker, defender, power)))
+
+
+## Lowest and highest damage this hit can roll (x = min, y = max).
+func damage_range(attacker, defender, power: float) -> Vector2i:
+	var base := _raw_damage(attacker, defender, power)
+	return Vector2i(maxi(1, roundi(base * (1.0 - DMG_VARIANCE))), maxi(1, roundi(base * (1.0 + DMG_VARIANCE))))
 
 
 func calc_damage(attacker, defender, power: float) -> int:
-	var base: float = attacker.atk * power - defender.effective_defense() * 0.6
-	return maxi(1, roundi(base * rng.randf_range(0.9, 1.1)))
+	var base := _raw_damage(attacker, defender, power)
+	return maxi(1, roundi(base * rng.randf_range(1.0 - DMG_VARIANCE, 1.0 + DMG_VARIANCE)))
 
 
 func calc_heal(u, power: float) -> int:
 	return roundi(u.mag * power)
+
+
+## Forecast text for `u` using `action` on the unit at `target_cell`.
+func forecast_text(u, action: String, target_cell: Vector2i) -> String:
+	var target = unit_at(target_cell)
+	if target == null:
+		return ""
+	var title: String = "Attack" if action == "attack" else u.skill["name"]
+	var lines: Array = ["%s → %s" % [title, target.display_name]]
+	var kind: String = "damage" if action == "attack" else String(u.skill["type"])
+	var power: float = 1.0 if action == "attack" else float(u.skill["power"])
+	match kind:
+		"damage", "pin":
+			var r := damage_range(u, target, power)
+			var dmg_text := str(r.x) if r.x == r.y else "%d–%d" % [r.x, r.y]
+			lines.append("Damage %s" % dmg_text)
+			lines.append("HP %d → %s" % [target.hp, _hp_after(target.hp, r)])
+			if r.x >= target.hp:
+				lines.append("Defeats the target")
+			elif r.y >= target.hp:
+				lines.append("May defeat the target")
+			if kind == "pin":
+				lines.append("Pins: MOVE -2 next turn")
+		"heal":
+			var amount := calc_heal(u, power)
+			var after: int = mini(target.max_hp, target.hp + amount)
+			lines.append("Heal +%d" % (after - target.hp))
+			lines.append("HP %d → %d" % [target.hp, after])
+	return "\n".join(lines)
+
+
+func _hp_after(hp: int, r: Vector2i) -> String:
+	var lo := maxi(0, hp - r.y)
+	var hi := maxi(0, hp - r.x)
+	return str(lo) if lo == hi else "%d–%d" % [lo, hi]
 
 
 # --- Turn flow --------------------------------------------------------------
@@ -242,6 +317,19 @@ func predict_order(n: int) -> Array:
 	return out
 
 
+func _ai_controls(u) -> bool:
+	return u.team == "enemy" or auto_play_players
+
+
+## Animation time multiplier for the active turn (Speed x2 halves AI turns).
+func _anim() -> float:
+	if anim_speed <= 0.0:
+		return 0.0
+	if fast_ai_turns and active != null and _ai_controls(active):
+		return anim_speed * 0.5
+	return anim_speed
+
+
 func _next_turn() -> void:
 	if finished or _check_end():
 		return
@@ -253,13 +341,15 @@ func _next_turn() -> void:
 	for u in units:
 		u.set_active(u == active)
 	active.start_turn()
-	queue_redraw()
 	has_moved = false
 	has_acted = false
+	move_origin = active.cell
 	pending_action = ""
+	selected_target = Vector2i(-1, -1)
+	queue_redraw()
 	_update_info(active)
 	_update_order()
-	if active.team == "enemy" or auto_play_players:
+	if _ai_controls(active):
 		state = State.BUSY
 		_refresh_buttons()
 		await _run_ai_turn(active)
@@ -275,7 +365,7 @@ func _run_ai_turn(u) -> void:
 	await _pause(0.25)
 	if plan["move_to"] != u.cell:
 		var path := grid.find_path(u.cell, plan["move_to"], cells_of_team(other_team(u.team)))
-		await u.move_along(path, grid, anim_speed)
+		await u.move_along(path, grid, _anim())
 		has_moved = true
 		queue_redraw()
 	if plan["action"] != "":
@@ -292,6 +382,7 @@ func _end_turn() -> void:
 		active.ct -= 60 + (20 if has_moved else 0) + (20 if has_acted else 0)
 		active.end_turn()
 	_clear_highlight()
+	hud.hide_forecast()
 	state = State.BUSY
 	if _check_end():
 		return
@@ -316,12 +407,19 @@ func _finish(r: String) -> void:
 	state = State.ENDED
 	for u in units:
 		u.set_active(false)
-	if banner_label:
-		banner_label.text = {"victory": "VICTORY", "defeat": "DEFEAT", "draw": "DRAW"}[r]
-		banner_label.visible = true
+	_clear_highlight()
+	hud.hide_forecast()
 	_log("Battle over: %s after %d turns." % [r, turn_count])
 	_refresh_buttons()
 	queue_redraw()
+	var fallen := units.filter(func(u): return u.team == "player" and not u.alive).size()
+	var subtitle := "%s — %d %s, %d %s fell" % [
+		current_map["name"], turn_count, "turn" if turn_count == 1 else "turns",
+		fallen, "ally" if fallen == 1 else "allies"]
+	var is_last := map_index >= GameData.MAPS.size() - 1
+	hud.show_result(
+		{"victory": "VICTORY", "defeat": "DEFEAT", "draw": "DRAW"}[r], subtitle,
+		r == "victory", "Back to first map" if is_last else "Continue")
 	battle_finished.emit(r)
 
 
@@ -365,33 +463,37 @@ func _perform(u, action: String, target_cell: Vector2i) -> void:
 
 func _on_unit_died(u) -> void:
 	_log("%s falls." % u.display_name)
-	if anim_speed <= 0.0:
+	var t := _anim()
+	if t <= 0.0:
 		u.visible = false
 		return
 	var tw := create_tween()
-	tw.tween_property(u, "modulate:a", 0.0, 0.4 * anim_speed)
+	tw.tween_property(u, "modulate:a", 0.0, 0.4 * t)
 	tw.tween_callback(func(): u.visible = false)
 
 
 func _lunge(u, target_cell: Vector2i) -> void:
-	if anim_speed <= 0.0:
+	var t := _anim()
+	if t <= 0.0:
 		return
 	var start: Vector2 = u.position
 	var dir: Vector2 = (grid.grid_to_world(target_cell) - start).normalized() * 14.0
 	var tw := create_tween()
-	tw.tween_property(u, "position", start + dir, 0.08 * anim_speed)
-	tw.tween_property(u, "position", start, 0.1 * anim_speed)
+	tw.tween_property(u, "position", start + dir, 0.08 * t)
+	tw.tween_property(u, "position", start, 0.1 * t)
 	await tw.finished
 
 
 func _pause(seconds: float) -> void:
-	if anim_speed <= 0.0:
+	var t := _anim()
+	if t <= 0.0:
 		return
-	await get_tree().create_timer(seconds * anim_speed).timeout
+	await get_tree().create_timer(seconds * t).timeout
 
 
 func _popup(u, text: String, color: Color) -> void:
-	if anim_speed <= 0.0:
+	var t := _anim()
+	if t <= 0.0:
 		return
 	var l := Label.new()
 	l.text = text
@@ -404,8 +506,8 @@ func _popup(u, text: String, color: Color) -> void:
 	add_child(l)
 	var tw := create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(l, "position:y", l.position.y - 30.0, 0.8 * anim_speed)
-	tw.tween_property(l, "modulate:a", 0.0, 0.8 * anim_speed)
+	tw.tween_property(l, "position:y", l.position.y - 30.0, 0.8 * t)
+	tw.tween_property(l, "modulate:a", 0.0, 0.8 * t)
 	tw.chain().tween_callback(l.queue_free)
 
 
@@ -414,34 +516,55 @@ func _popup(u, text: String, color: Color) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
 		return
-	var c: Vector2i = grid.world_to_grid(get_global_mouse_position())
+	if grid == null or active == null:
+		return
+	handle_tap(grid.world_to_grid(get_global_mouse_position()))
+
+
+## Board tap at grid cell `c` (public so tests can drive input).
+func handle_tap(c: Vector2i) -> void:
 	match state:
 		State.MENU:
 			var t = unit_at(c)
-			if t != null:
-				_update_info(t)
-			elif c == active.cell or not grid.in_bounds(c):
-				_update_info(active)
+			_update_info(t if t != null else active)
 		State.MOVE:
 			if highlight.has(c):
 				_do_player_move(c)
 			else:
 				_cancel()
 		State.TARGET:
-			if target_cells.has(c):
-				_do_player_action(c)
-			else:
+			if not target_cells.has(c):
 				_cancel()
+			elif c == selected_target:
+				_on_confirm_pressed() # second tap on the same target confirms
+			else:
+				_select_target(c)
 
 
 func _on_move_pressed() -> void:
-	if state != State.MENU or has_moved:
+	if state != State.MENU:
+		return
+	if has_moved and not has_acted:
+		_undo_move()
+		return
+	if has_moved:
 		return
 	state = State.MOVE
 	_clear_highlight()
 	var reach: Dictionary = grid.reachable(active.cell, active.get_move(), cells_of_team("enemy"), cells_of_all())
 	for c in reach:
 		highlight[c] = COL_MOVE
+	_refresh_buttons()
+	queue_redraw()
+
+
+func _undo_move() -> void:
+	active.cell = move_origin
+	active.position = grid.grid_to_world(move_origin)
+	active.update_depth()
+	has_moved = false
+	_log("%s returns to where they stood." % active.display_name)
+	_update_info(active)
 	_refresh_buttons()
 	queue_redraw()
 
@@ -467,10 +590,16 @@ func _on_wait_pressed() -> void:
 		_end_turn()
 
 
+func _on_confirm_pressed() -> void:
+	if state == State.TARGET and target_cells.has(selected_target):
+		_do_player_action_with(pending_action, selected_target)
+
+
 func _on_auto_toggled(pressed: bool) -> void:
 	auto_play_players = pressed
 	if pressed and state in [State.MENU, State.MOVE, State.TARGET]:
 		_clear_highlight()
+		hud.hide_forecast()
 		state = State.BUSY
 		_refresh_buttons()
 		await _run_ai_turn(active)
@@ -480,29 +609,47 @@ func _on_auto_toggled(pressed: bool) -> void:
 func _on_restart_pressed() -> void:
 	if state == State.BUSY and not finished:
 		return
-	setup_battle(GameData.PROTOTYPE_MAP)
+	load_map(map_index)
 
 
 func _begin_target(action: String) -> void:
 	pending_action = action
+	selected_target = Vector2i(-1, -1)
 	_clear_highlight()
 	var rmin: int = active.range_min
 	var rmax: int = active.range_max
-	var ally := false
 	if action == "skill":
 		rmin = active.skill["range"][0]
 		rmax = active.skill["range"][1]
-		ally = active.skill["target"] == "ally"
 	for c in grid.cells_in_range(active.cell, rmin, rmax):
-		if grid.is_walkable(c):
+		if grid.in_bounds(c) and grid.terrain_at(c) != "block":
 			highlight[c] = COL_RANGE
 	for c in action_targets(active, action, active.cell):
 		target_cells[c] = true
-		highlight[c] = COL_ALLY_TARGET if ally else COL_TARGET
+	_paint_targets()
 	if target_cells.is_empty():
 		_log("No targets in range.")
 	state = State.TARGET
 	_refresh_buttons()
+	queue_redraw()
+
+
+func _paint_targets() -> void:
+	var ally: bool = pending_action == "skill" and active.skill["target"] == "ally"
+	for c in target_cells:
+		if c == selected_target:
+			highlight[c] = COL_SELECTED
+		else:
+			highlight[c] = COL_ALLY_TARGET if ally else COL_TARGET
+
+
+func _select_target(c: Vector2i) -> void:
+	selected_target = c
+	_paint_targets()
+	var t = unit_at(c)
+	if t != null:
+		_update_info(t)
+	hud.show_forecast(forecast_text(active, pending_action, c))
 	queue_redraw()
 
 
@@ -511,19 +658,17 @@ func _do_player_move(c: Vector2i) -> void:
 	_clear_highlight()
 	_refresh_buttons()
 	if c != active.cell:
+		move_origin = active.cell
 		var path := grid.find_path(active.cell, c, cells_of_team("enemy"))
-		await active.move_along(path, grid, anim_speed)
+		await active.move_along(path, grid, _anim())
 		has_moved = true
 	_after_action()
-
-
-func _do_player_action(c: Vector2i) -> void:
-	_do_player_action_with(pending_action, c)
 
 
 func _do_player_action_with(action: String, c: Vector2i) -> void:
 	state = State.BUSY
 	_clear_highlight()
+	hud.hide_forecast()
 	_refresh_buttons()
 	await _perform(active, action, c)
 	has_acted = true
@@ -544,7 +689,10 @@ func _after_action() -> void:
 
 func _cancel() -> void:
 	state = State.MENU
+	selected_target = Vector2i(-1, -1)
 	_clear_highlight()
+	hud.hide_forecast()
+	_update_info(active)
 	_refresh_buttons()
 
 
@@ -556,9 +704,9 @@ func _clear_highlight() -> void:
 
 # --- Rendering --------------------------------------------------------------
 
-func _diamond(center: Vector2, grow: float = 0.0) -> PackedVector2Array:
-	var hw := Grid.TILE_W * 0.5 + grow
-	var hh := Grid.TILE_H * 0.5 + grow * 0.5
+func _diamond(center: Vector2) -> PackedVector2Array:
+	var hw := Grid.TILE_W * 0.5
+	var hh := Grid.TILE_H * 0.5
 	return PackedVector2Array([
 		center + Vector2(0, -hh), center + Vector2(hw, 0),
 		center + Vector2(0, hh), center + Vector2(-hw, 0),
@@ -590,23 +738,31 @@ func _draw() -> void:
 			var c := Vector2i(x, y)
 			var center: Vector2 = grid.grid_to_world(c)
 			var poly := _diamond(center)
-			if grid.is_obstacle(c):
-				_draw_block(center)
-				continue
-			draw_colored_polygon(poly, COL_TILE_A if (x + y) % 2 == 0 else COL_TILE_B)
+			match grid.terrain_at(c):
+				"block":
+					_draw_block(center)
+					continue
+				"water":
+					draw_colored_polygon(poly, COL_WATER_TILE)
+					draw_line(center + Vector2(-18, -2), center + Vector2(-4, -6), Color(1, 1, 1, 0.18), 2.0)
+					draw_line(center + Vector2(4, 6), center + Vector2(18, 2), Color(1, 1, 1, 0.18), 2.0)
+				_:
+					draw_colored_polygon(poly, COL_TILE_A if (x + y) % 2 == 0 else COL_TILE_B)
 			if highlight.has(c):
 				draw_colored_polygon(poly, highlight[c])
 			draw_polyline(_closed(poly), COL_EDGE, 1.0)
 
 	if active != null and active.alive and not finished:
 		draw_polyline(_closed(_diamond(grid.grid_to_world(active.cell))), COL_ACTIVE, 3.0)
+		if has_moved and not has_acted and state == State.MENU:
+			# Ghost marker where the unit started, so Undo is easy to read.
+			draw_polyline(_closed(_diamond(grid.grid_to_world(move_origin))), Color(COL_ACTIVE, 0.4), 2.0)
 
 
 func _draw_block(center: Vector2) -> void:
 	var h := 16.0
 	var base := _diamond(center)
 	var up := Vector2(0, -h)
-	# Side faces (left and right), then the raised top.
 	draw_colored_polygon(PackedVector2Array([base[3] + up, base[2] + up, base[2], base[3]]), COL_OBST_SIDE)
 	draw_colored_polygon(PackedVector2Array([base[2] + up, base[1] + up, base[1], base[2]]), COL_OBST_SIDE.lightened(0.08))
 	var top_face := PackedVector2Array([base[0] + up, base[1] + up, base[2] + up, base[3] + up])
@@ -614,120 +770,32 @@ func _draw_block(center: Vector2) -> void:
 	draw_polyline(_closed(top_face), COL_EDGE.darkened(0.3), 1.0)
 
 
-# --- UI ---------------------------------------------------------------------
-
-func _build_ui() -> void:
-	ui_layer = CanvasLayer.new()
-	ui_layer.layer = 10
-	add_child(ui_layer)
-
-	var panel_style := StyleBoxFlat.new()
-	panel_style.bg_color = Color(0.07, 0.05, 0.11, 0.85)
-	panel_style.set_content_margin_all(12)
-	panel_style.set_corner_radius_all(6)
-
-	# Bottom bar: unit info + action buttons.
-	var bottom := PanelContainer.new()
-	bottom.add_theme_stylebox_override("panel", panel_style)
-	ui_layer.add_child(bottom)
-	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_top = -118
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 12)
-	bottom.add_child(hb)
-	info_label = Label.new()
-	info_label.custom_minimum_size = Vector2(440, 0)
-	info_label.add_theme_font_size_override("font_size", 17)
-	hb.add_child(info_label)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hb.add_child(spacer)
-	btn_move = _make_button("Move", _on_move_pressed)
-	btn_attack = _make_button("Attack", _on_attack_pressed)
-	btn_skill = _make_button("Skill", _on_skill_pressed)
-	btn_wait = _make_button("Wait", _on_wait_pressed)
-	for b in [btn_move, btn_attack, btn_skill, btn_wait]:
-		hb.add_child(b)
-
-	# Turn order (top left).
-	var order_panel := PanelContainer.new()
-	order_panel.add_theme_stylebox_override("panel", panel_style)
-	ui_layer.add_child(order_panel)
-	order_panel.position = Vector2(12, 12)
-	order_label = Label.new()
-	order_label.add_theme_font_size_override("font_size", 16)
-	order_panel.add_child(order_label)
-
-	# Auto + Restart (top right).
-	var top_right := HBoxContainer.new()
-	top_right.add_theme_constant_override("separation", 8)
-	ui_layer.add_child(top_right)
-	btn_auto = Button.new()
-	btn_auto.text = "Auto"
-	btn_auto.toggle_mode = true
-	btn_auto.custom_minimum_size = Vector2(110, 56)
-	btn_auto.add_theme_font_size_override("font_size", 20)
-	btn_auto.toggled.connect(_on_auto_toggled)
-	top_right.add_child(btn_auto)
-	btn_restart = _make_button("Restart", _on_restart_pressed)
-	btn_restart.custom_minimum_size = Vector2(120, 56)
-	top_right.add_child(btn_restart)
-	top_right.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
-
-	# Battle log (top centre).
-	log_label = Label.new()
-	log_label.add_theme_font_size_override("font_size", 15)
-	log_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
-	log_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ui_layer.add_child(log_label)
-	log_label.anchor_left = 0.5
-	log_label.anchor_right = 0.5
-	log_label.offset_left = -300
-	log_label.offset_right = 300
-	log_label.offset_top = 10
-
-	# Victory / defeat banner.
-	banner_label = Label.new()
-	banner_label.add_theme_font_size_override("font_size", 72)
-	banner_label.add_theme_color_override("font_color", COL_ACTIVE)
-	banner_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	banner_label.add_theme_constant_override("outline_size", 10)
-	banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	banner_label.custom_minimum_size = Vector2(600, 0)
-	banner_label.visible = false
-	ui_layer.add_child(banner_label)
-	banner_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-
-
-func _make_button(text: String, callback: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.custom_minimum_size = Vector2(150, 84)
-	b.add_theme_font_size_override("font_size", 22)
-	b.pressed.connect(callback)
-	return b
-
+# --- HUD sync ---------------------------------------------------------------
 
 func _refresh_buttons() -> void:
-	if btn_move == null:
+	if hud == null:
 		return
-	var player_turn := state in [State.MENU, State.MOVE, State.TARGET] and active != null
-	btn_move.disabled = not player_turn or has_moved
-	btn_attack.disabled = not player_turn or has_acted
-	btn_wait.disabled = not player_turn
+	var player_turn: bool = state in [State.MENU, State.MOVE, State.TARGET] and active != null
+	var skill_text := "Skill"
+	var skill_enabled := false
 	if active != null and active.has_skill():
-		btn_skill.text = active.skill["name"]
+		skill_text = active.skill["name"]
 		if active.skill_cd > 0:
-			btn_skill.text += " (%d)" % active.skill_cd
-		btn_skill.disabled = not player_turn or has_acted or active.skill_cd > 0
-	else:
-		btn_skill.text = "Skill"
-		btn_skill.disabled = true
-	btn_restart.disabled = state == State.BUSY and not finished
+			skill_text += " (%d)" % active.skill_cd
+		skill_enabled = not has_acted and active.skill_cd == 0
+	hud.update_buttons({
+		"player_turn": player_turn,
+		"can_move": not has_moved or not has_acted,
+		"move_is_undo": has_moved and not has_acted,
+		"can_act": not has_acted,
+		"skill_text": skill_text,
+		"skill_enabled": skill_enabled,
+		"can_restart": state != State.BUSY or finished,
+	})
 
 
 func _update_info(u) -> void:
-	if info_label == null or u == null:
+	if hud == null or u == null:
 		return
 	var status: Array = []
 	if u.guarding:
@@ -740,18 +808,18 @@ func _update_info(u) -> void:
 	]
 	if u.has_skill():
 		text += "\n%s: %s" % [u.skill["name"], u.skill["desc"]]
-	info_label.text = text
+	hud.set_info(text)
 
 
 func _update_order() -> void:
-	if order_label == null:
+	if hud == null:
 		return
 	var lines: Array = ["Turn order"]
 	var i := 1
 	for u in predict_order(7):
 		lines.append("%d. %s%s" % [i, u.display_name, "  (foe)" if u.team == "enemy" else ""])
 		i += 1
-	order_label.text = "\n".join(lines)
+	hud.set_order(lines)
 
 
 func _log(text: String) -> void:
@@ -760,5 +828,5 @@ func _log(text: String) -> void:
 	log_lines.append(text)
 	while log_lines.size() > 3:
 		log_lines.pop_front()
-	if log_label != null:
-		log_label.text = "\n".join(log_lines)
+	if hud != null:
+		hud.set_log(log_lines)
