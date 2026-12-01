@@ -1,6 +1,13 @@
 extends CanvasLayer
-## Battle HUD: action buttons, unit info, turn order, log, forecast and result screen.
-## Emits signals only; all game logic stays in battle.gd.
+## Battle HUD (modern, minimal): unit cards, turn strip, round action buttons,
+## forecast and result screen. Emits signals only; game logic stays in battle.gd.
+##
+## Layout (landscape):
+##   top-left   : Speed / Auto / Retry pills, turn order strip, battle log
+##   bottom-left: target card (HP bar with damage/heal preview + forecast)
+##   top-right  : active unit card
+##   right      : Wait and Move/Undo diamonds
+##   bottom-right: Skill and Attack circles, Confirm pill above them
 
 signal move_pressed
 signal attack_pressed
@@ -13,28 +20,50 @@ signal restart_pressed
 signal retry_pressed
 signal continue_pressed
 
-const BOTTOM_BAR_H := 118.0
+const HudButton = preload("res://scripts/ui/hud_button.gd")
+const HpBar = preload("res://scripts/ui/hp_bar.gd")
+const TurnStrip = preload("res://scripts/ui/turn_strip.gd")
+
 const ACCENT := Color("ffd27a")
+const TEXT := Color(0.96, 0.93, 0.88)
+const TEXT_DIM := Color(0.96, 0.93, 0.88, 0.6)
+const PLAYER_HP := Color("7fe08a")
+const ENEMY_HP := Color("e06a6a")
+## Screen space the board should keep free (used by battle.gd to centre the board).
+const BOARD_TOP_RESERVE := 70.0
+const BOARD_BOTTOM_RESERVE := 40.0
 
 var root: Control
-var info_label: Label
-var order_label: Label
+var turn_strip
 var log_label: Label
-var forecast_panel: PanelContainer
+var active_card: PanelContainer
+var active_portrait
+var active_name: Label
+var active_job: Label
+var active_hp
+var active_hp_text: Label
+var active_stats: Label
+var target_card: PanelContainer
+var target_name: Label
+var target_tag: Label
+var target_hp
+var target_hp_text: Label
+var target_stats: Label
 var forecast_label: Label
+var btn_move
+var btn_attack
+var btn_skill
+var btn_wait
+var btn_confirm
+var btn_auto
+var btn_speed
+var btn_restart
 var result_overlay: ColorRect
 var result_title: Label
 var result_subtitle: Label
-var btn_move: Button
-var btn_attack: Button
-var btn_skill: Button
-var btn_wait: Button
-var btn_confirm: Button
-var btn_auto: Button
-var btn_speed: Button
-var btn_restart: Button
-var btn_retry: Button
-var btn_continue: Button
+var btn_retry
+var btn_continue
+var _forecast_visible := false
 
 
 func _ready() -> void:
@@ -48,107 +77,188 @@ func _ready() -> void:
 	_apply_safe_area()
 
 
-func _panel_style(alpha: float = 0.85) -> StyleBoxFlat:
+# --- Building blocks ----------------------------------------------------------
+
+func _card_style() -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
-	s.bg_color = Color(0.07, 0.05, 0.11, alpha)
-	s.set_content_margin_all(12)
-	s.set_corner_radius_all(6)
+	s.bg_color = Color(0.08, 0.07, 0.12, 0.78)
+	s.border_color = Color(1, 1, 1, 0.08)
+	s.set_border_width_all(1)
+	s.set_corner_radius_all(16)
+	s.set_content_margin_all(14)
+	s.anti_aliasing = true
 	return s
 
 
-func _make_button(text: String, size: Vector2, font_size: int = 22) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.custom_minimum_size = size
-	b.add_theme_font_size_override("font_size", font_size)
+func _label(size: int, color: Color = TEXT) -> Label:
+	var l := Label.new()
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+
+
+func _button(shape: String, text: String, icon: String, size: Vector2):
+	var b = HudButton.new()
+	b.setup(shape, text, icon, size)
 	return b
 
 
+func _hp_bar(width: float):
+	var bar = HpBar.new()
+	bar.custom_minimum_size = Vector2(width, 8)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return bar
+
+
 func _build() -> void:
-	# Bottom bar: unit info + action buttons.
-	var bottom := PanelContainer.new()
-	bottom.add_theme_stylebox_override("panel", _panel_style())
-	root.add_child(bottom)
-	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_top = -BOTTOM_BAR_H
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 12)
-	bottom.add_child(hb)
-	info_label = Label.new()
-	info_label.custom_minimum_size = Vector2(440, 0)
-	info_label.add_theme_font_size_override("font_size", 17)
-	hb.add_child(info_label)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hb.add_child(spacer)
-	btn_move = _make_button("Move", Vector2(150, 84))
-	btn_attack = _make_button("Attack", Vector2(150, 84))
-	btn_skill = _make_button("Skill", Vector2(150, 84))
-	btn_wait = _make_button("Wait", Vector2(150, 84))
-	btn_move.pressed.connect(func(): move_pressed.emit())
-	btn_attack.pressed.connect(func(): attack_pressed.emit())
-	btn_skill.pressed.connect(func(): skill_pressed.emit())
-	btn_wait.pressed.connect(func(): wait_pressed.emit())
-	for b in [btn_move, btn_attack, btn_skill, btn_wait]:
-		hb.add_child(b)
-
-	# Forecast (above the bottom bar, right side).
-	forecast_panel = PanelContainer.new()
-	forecast_panel.add_theme_stylebox_override("panel", _panel_style(0.92))
-	root.add_child(forecast_panel)
-	var fv := VBoxContainer.new()
-	fv.add_theme_constant_override("separation", 8)
-	forecast_panel.add_child(fv)
-	forecast_label = Label.new()
-	forecast_label.add_theme_font_size_override("font_size", 18)
-	fv.add_child(forecast_label)
-	btn_confirm = _make_button("Confirm", Vector2(260, 64))
-	btn_confirm.add_theme_color_override("font_color", ACCENT)
-	btn_confirm.pressed.connect(func(): confirm_pressed.emit())
-	fv.add_child(btn_confirm)
-	forecast_panel.visible = false
-
-	# Turn order (top left).
-	var order_panel := PanelContainer.new()
-	order_panel.add_theme_stylebox_override("panel", _panel_style())
-	root.add_child(order_panel)
-	order_panel.position = Vector2(12, 12)
-	order_label = Label.new()
-	order_label.add_theme_font_size_override("font_size", 16)
-	order_panel.add_child(order_label)
-
-	# Speed + Auto + Restart (top right).
-	var top_right := HBoxContainer.new()
-	top_right.add_theme_constant_override("separation", 8)
-	root.add_child(top_right)
-	btn_speed = _make_button("Speed x1", Vector2(130, 56), 20)
+	# Top-left: pills, turn strip, log.
+	var tl := VBoxContainer.new()
+	tl.add_theme_constant_override("separation", 10)
+	tl.position = Vector2(16, 14)
+	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(tl)
+	var pills := HBoxContainer.new()
+	pills.add_theme_constant_override("separation", 8)
+	pills.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tl.add_child(pills)
+	btn_speed = _button("pill", "Speed x1", "", Vector2(104, 40))
 	btn_speed.toggle_mode = true
 	btn_speed.toggled.connect(_on_speed_toggled)
-	btn_auto = _make_button("Auto", Vector2(100, 56), 20)
+	btn_auto = _button("pill", "Auto", "", Vector2(80, 40))
 	btn_auto.toggle_mode = true
 	btn_auto.toggled.connect(func(on): auto_toggled.emit(on))
-	btn_restart = _make_button("Restart", Vector2(120, 56), 20)
+	btn_restart = _button("pill", "Retry", "", Vector2(80, 40))
 	btn_restart.pressed.connect(func(): restart_pressed.emit())
 	for b in [btn_speed, btn_auto, btn_restart]:
-		top_right.add_child(b)
-	top_right.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+		b.label_size = 16
+		pills.add_child(b)
+	turn_strip = TurnStrip.new()
+	turn_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tl.add_child(turn_strip)
+	log_label = _label(14, TEXT_DIM)
+	log_label.custom_minimum_size = Vector2(360, 0)
+	log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tl.add_child(log_label)
 
-	# Battle log (top centre).
-	log_label = Label.new()
-	log_label.add_theme_font_size_override("font_size", 15)
-	log_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
-	log_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	root.add_child(log_label)
-	log_label.anchor_left = 0.5
-	log_label.anchor_right = 0.5
-	log_label.offset_left = -300
-	log_label.offset_right = 300
-	log_label.offset_top = 10
+	# Top-right: active unit card.
+	active_card = PanelContainer.new()
+	active_card.add_theme_stylebox_override("panel", _card_style())
+	active_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(active_card)
+	var ah := HBoxContainer.new()
+	ah.add_theme_constant_override("separation", 12)
+	active_card.add_child(ah)
+	active_portrait = _Portrait.new()
+	active_portrait.custom_minimum_size = Vector2(56, 56)
+	ah.add_child(active_portrait)
+	var av := VBoxContainer.new()
+	av.add_theme_constant_override("separation", 3)
+	ah.add_child(av)
+	var name_row := HBoxContainer.new()
+	av.add_child(name_row)
+	active_name = _label(20)
+	name_row.add_child(active_name)
+	active_job = _label(13, TEXT_DIM)
+	active_job.size_flags_vertical = Control.SIZE_SHRINK_END
+	name_row.add_child(active_job)
+	active_hp = _hp_bar(190)
+	av.add_child(active_hp)
+	active_hp_text = _label(13, TEXT_DIM)
+	av.add_child(active_hp_text)
+	active_stats = _label(12, TEXT_DIM)
+	av.add_child(active_stats)
+	active_card.anchor_left = 1.0
+	active_card.anchor_right = 1.0
+	active_card.offset_top = 14
+	active_card.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 
-	# Result screen.
+	# Top-centre: target card.
+	target_card = PanelContainer.new()
+	target_card.add_theme_stylebox_override("panel", _card_style())
+	target_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(target_card)
+	var tv := VBoxContainer.new()
+	tv.add_theme_constant_override("separation", 5)
+	target_card.add_child(tv)
+	var trow := HBoxContainer.new()
+	tv.add_child(trow)
+	target_name = _label(18)
+	target_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	trow.add_child(target_name)
+	target_tag = _label(12, TEXT_DIM)
+	trow.add_child(target_tag)
+	target_hp = _hp_bar(320)
+	tv.add_child(target_hp)
+	target_hp_text = _label(13, TEXT_DIM)
+	tv.add_child(target_hp_text)
+	target_stats = _label(12, TEXT_DIM)
+	tv.add_child(target_stats)
+	forecast_label = _label(15, ACCENT)
+	tv.add_child(forecast_label)
+	target_card.anchor_top = 1.0
+	target_card.anchor_bottom = 1.0
+	target_card.offset_left = 16
+	target_card.offset_bottom = -16
+	target_card.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	target_card.visible = false
+
+	# Right: Wait + Move diamonds.
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 6)
+	rv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(rv)
+	btn_wait = _button("diamond", "Wait", "wait", Vector2(96, 96))
+	btn_move = _button("diamond", "Move", "move", Vector2(96, 96))
+	btn_wait.pressed.connect(func(): wait_pressed.emit())
+	btn_move.pressed.connect(func(): move_pressed.emit())
+	rv.add_child(btn_wait)
+	rv.add_child(btn_move)
+	rv.anchor_left = 1.0
+	rv.anchor_right = 1.0
+	rv.anchor_top = 0.5
+	rv.anchor_bottom = 0.5
+	rv.offset_left = -112
+	rv.offset_top = -150
+
+	# Bottom-right: Skill + Attack circles, Confirm above.
+	var br := VBoxContainer.new()
+	br.alignment = BoxContainer.ALIGNMENT_END
+	br.add_theme_constant_override("separation", 10)
+	br.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(br)
+	btn_confirm = _button("pill", "Confirm", "", Vector2(232, 52))
+	btn_confirm.highlight = true
+	btn_confirm.label_size = 20
+	btn_confirm.pressed.connect(func(): confirm_pressed.emit())
+	btn_confirm.visible = false
+	br.add_child(btn_confirm)
+	var acts := HBoxContainer.new()
+	acts.add_theme_constant_override("separation", 12)
+	acts.alignment = BoxContainer.ALIGNMENT_END
+	acts.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	br.add_child(acts)
+	btn_skill = _button("circle", "Skill", "burst", Vector2(100, 100))
+	btn_attack = _button("circle", "Attack", "sword", Vector2(120, 120))
+	btn_skill.pressed.connect(func(): skill_pressed.emit())
+	btn_attack.pressed.connect(func(): attack_pressed.emit())
+	acts.add_child(btn_skill)
+	acts.add_child(btn_attack)
+	br.anchor_left = 1.0
+	br.anchor_right = 1.0
+	br.anchor_top = 1.0
+	br.anchor_bottom = 1.0
+	br.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	br.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	br.offset_right = -16
+	br.offset_bottom = -16
+
+	_build_result()
+
+
+func _build_result() -> void:
 	result_overlay = ColorRect.new()
-	result_overlay.color = Color(0.03, 0.02, 0.06, 0.72)
+	result_overlay.color = Color(0.03, 0.02, 0.06, 0.7)
 	root.add_child(result_overlay)
 	result_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var center := CenterContainer.new()
@@ -158,24 +268,24 @@ func _build() -> void:
 	rv.add_theme_constant_override("separation", 18)
 	rv.alignment = BoxContainer.ALIGNMENT_CENTER
 	center.add_child(rv)
-	result_title = Label.new()
-	result_title.add_theme_font_size_override("font_size", 72)
-	result_title.add_theme_color_override("font_color", ACCENT)
-	result_title.add_theme_color_override("font_outline_color", Color.BLACK)
-	result_title.add_theme_constant_override("outline_size", 10)
+	result_title = _label(72, ACCENT)
+	result_title.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	result_title.add_theme_constant_override("outline_size", 8)
 	result_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	rv.add_child(result_title)
-	result_subtitle = Label.new()
-	result_subtitle.add_theme_font_size_override("font_size", 20)
+	result_subtitle = _label(19, TEXT_DIM)
 	result_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	rv.add_child(result_subtitle)
 	var rb := HBoxContainer.new()
 	rb.alignment = BoxContainer.ALIGNMENT_CENTER
-	rb.add_theme_constant_override("separation", 16)
+	rb.add_theme_constant_override("separation", 14)
 	rv.add_child(rb)
-	btn_retry = _make_button("Retry", Vector2(200, 72))
+	btn_retry = _button("pill", "Retry", "", Vector2(180, 56))
+	btn_retry.label_size = 20
 	btn_retry.pressed.connect(func(): retry_pressed.emit())
-	btn_continue = _make_button("Continue", Vector2(260, 72))
+	btn_continue = _button("pill", "Continue", "", Vector2(240, 56))
+	btn_continue.label_size = 20
+	btn_continue.highlight = true
 	btn_continue.pressed.connect(func(): continue_pressed.emit())
 	rb.add_child(btn_retry)
 	rb.add_child(btn_continue)
@@ -183,7 +293,8 @@ func _build() -> void:
 
 
 func _on_speed_toggled(on: bool) -> void:
-	btn_speed.text = "Speed x2" if on else "Speed x1"
+	btn_speed.label = "Speed x2" if on else "Speed x1"
+	btn_speed.queue_redraw()
 	speed_toggled.emit(on)
 
 
@@ -207,47 +318,75 @@ func _apply_safe_area() -> void:
 	root.offset_left = left
 	root.offset_right = -right
 	root.offset_top = top
-	# Forecast sits just above the bottom bar on the right.
-	forecast_panel.anchor_left = 1.0
-	forecast_panel.anchor_right = 1.0
-	forecast_panel.anchor_top = 1.0
-	forecast_panel.anchor_bottom = 1.0
-	forecast_panel.offset_right = -12
-	forecast_panel.offset_bottom = -BOTTOM_BAR_H - 10
-	forecast_panel.offset_left = -300
-	forecast_panel.offset_top = -BOTTOM_BAR_H - 170
-	forecast_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	forecast_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	active_card.offset_right = -16
 
 
 # --- Updates from battle.gd -------------------------------------------------
 
-func set_info(text: String) -> void:
-	info_label.text = text
+## d keys: name, job, hp, max_hp, team, color, letter, stats, status
+func set_active_card(d: Dictionary) -> void:
+	active_name.text = d["name"] + "  "
+	active_job.text = d["job"]
+	active_hp.set_values(d["hp"], d["max_hp"], PLAYER_HP if d["team"] == "player" else ENEMY_HP)
+	active_hp_text.text = "HP %d / %d%s" % [d["hp"], d["max_hp"], ("   " + d["status"]) if d["status"] != "" else ""]
+	active_stats.text = d["stats"]
+	active_portrait.set_unit(d["letter"], Color(d["color"]), d["team"])
 
 
-func set_order(lines: Array) -> void:
-	order_label.text = "\n".join(lines)
+## Shows another unit (inspected or targeted). Empty dictionary hides the card.
+func set_target_card(d: Dictionary) -> void:
+	if d.is_empty():
+		target_card.visible = false
+		return
+	target_name.text = d["name"]
+	target_tag.text = d["job"]
+	target_hp.set_values(d["hp"], d["max_hp"], PLAYER_HP if d["team"] == "player" else ENEMY_HP)
+	target_hp.set_preview(-1, -1)
+	target_hp_text.text = "HP %d / %d%s" % [d["hp"], d["max_hp"], ("   " + d["status"]) if d["status"] != "" else ""]
+	target_stats.text = d["stats"]
+	target_stats.visible = true
+	forecast_label.visible = false
+	target_card.visible = true
+
+
+## lines: forecast text lines; hp_after: x = worst case, y = best case HP after.
+func show_forecast(lines: Array, hp_after: Vector2i) -> void:
+	forecast_label.text = "\n".join(lines)
+	forecast_label.visible = true
+	target_stats.visible = false
+	target_hp.set_preview(hp_after.x, hp_after.y)
+	target_card.visible = true
+	btn_confirm.visible = true
+	_forecast_visible = true
+
+
+func hide_forecast() -> void:
+	forecast_label.visible = false
+	target_stats.visible = true
+	target_hp.set_preview(-1, -1)
+	btn_confirm.visible = false
+	_forecast_visible = false
+
+
+func is_forecast_visible() -> bool:
+	return _forecast_visible
+
+
+## entries: [{letter, color, team}], first = active unit.
+func set_order(entries: Array) -> void:
+	turn_strip.set_entries(entries)
 
 
 func set_log(lines: Array) -> void:
 	log_label.text = "\n".join(lines)
 
 
-func show_forecast(text: String) -> void:
-	forecast_label.text = text
-	forecast_panel.visible = true
-
-
-func hide_forecast() -> void:
-	forecast_panel.visible = false
-
-
 func show_result(title: String, subtitle: String, can_continue: bool, continue_text: String) -> void:
 	result_title.text = title
 	result_subtitle.text = subtitle
 	btn_continue.visible = can_continue
-	btn_continue.text = continue_text
+	btn_continue.label = continue_text
+	btn_continue.queue_redraw()
 	result_overlay.visible = true
 
 
@@ -255,13 +394,41 @@ func hide_result() -> void:
 	result_overlay.visible = false
 
 
-## cfg keys: player_turn, can_move, move_is_undo, can_act, skill_text, skill_enabled, can_restart
+## cfg keys: player_turn, can_move, move_is_undo, can_act, skill_label, skill_icon,
+##           skill_cd, skill_enabled, can_restart
 func update_buttons(cfg: Dictionary) -> void:
 	var player_turn: bool = cfg.get("player_turn", false)
-	btn_move.text = "Undo" if cfg.get("move_is_undo", false) else "Move"
+	var undo: bool = cfg.get("move_is_undo", false)
+	btn_move.label = "Undo" if undo else "Move"
+	btn_move.icon = "undo" if undo else "move"
 	btn_move.disabled = not player_turn or not cfg.get("can_move", false)
 	btn_attack.disabled = not player_turn or not cfg.get("can_act", false)
-	btn_skill.text = cfg.get("skill_text", "Skill")
+	btn_skill.label = cfg.get("skill_label", "Skill")
+	btn_skill.icon = cfg.get("skill_icon", "burst")
+	btn_skill.cooldown = cfg.get("skill_cd", 0)
 	btn_skill.disabled = not player_turn or not cfg.get("skill_enabled", false)
 	btn_wait.disabled = not player_turn
 	btn_restart.disabled = not cfg.get("can_restart", true)
+	for b in [btn_move, btn_attack, btn_skill, btn_wait, btn_restart]:
+		b.queue_redraw()
+
+
+## Round portrait placeholder (coloured disc + initial) until final art.
+class _Portrait extends Control:
+	var letter := ""
+	var color := Color.WHITE
+	var team := "player"
+
+	func set_unit(p_letter: String, p_color: Color, p_team: String) -> void:
+		letter = p_letter
+		color = p_color
+		team = p_team
+		queue_redraw()
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.5
+		draw_circle(c, r, color.darkened(0.1))
+		draw_circle(c + Vector2(-r * 0.2, -r * 0.2), r * 0.55, Color(1, 1, 1, 0.08))
+		draw_arc(c, r - 1.0, 0.0, TAU, 48, Color("ffd27a") if team == "player" else Color("e06a6a"), 2.5, true)
+		draw_string(ThemeDB.fallback_font, Vector2(0, c.y + 9), letter, HORIZONTAL_ALIGNMENT_CENTER, size.x, 26, Color(0.1, 0.08, 0.12))

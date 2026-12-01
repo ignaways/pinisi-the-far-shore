@@ -8,7 +8,7 @@ const PLAYER_UNITS := {
 		"hp": 34, "atk": 10, "defense": 5, "mag": 3, "spd": 7, "move": 4,
 		"range": [1, 1], "color": "e8b04a",
 		"skill": {
-			"name": "Lantern Slash", "desc": "A heavy strike (x1.6).",
+			"name": "Lantern Slash", "short": "Slash", "desc": "A heavy strike (x1.6).",
 			"type": "damage", "power": 1.6, "range": [1, 1], "target": "enemy", "cooldown": 2,
 		},
 	},
@@ -17,7 +17,7 @@ const PLAYER_UNITS := {
 		"hp": 26, "atk": 6, "defense": 3, "mag": 10, "spd": 6, "move": 3,
 		"range": [1, 1], "color": "7fc98b",
 		"skill": {
-			"name": "Mend", "desc": "Heal an ally or yourself (MAG x1.4).",
+			"name": "Mend", "short": "Mend", "desc": "Heal an ally or yourself (MAG x1.4).",
 			"type": "heal", "power": 1.4, "range": [0, 3], "target": "ally", "cooldown": 1,
 		},
 	},
@@ -26,7 +26,7 @@ const PLAYER_UNITS := {
 		"hp": 42, "atk": 9, "defense": 8, "mag": 1, "spd": 4, "move": 3,
 		"range": [1, 1], "color": "7d9bd6",
 		"skill": {
-			"name": "Bulwark", "desc": "Double DEF until your next turn.",
+			"name": "Bulwark", "short": "Bulwark", "desc": "Double DEF until your next turn.",
 			"type": "guard", "power": 0.0, "range": [0, 0], "target": "self", "cooldown": 2,
 		},
 	},
@@ -35,7 +35,7 @@ const PLAYER_UNITS := {
 		"hp": 28, "atk": 9, "defense": 3, "mag": 2, "spd": 5, "move": 3,
 		"range": [2, 4], "color": "d98a6a",
 		"skill": {
-			"name": "Pinning Harpoon", "desc": "Hit (x1.0) and cut the target's MOVE by 2 next turn.",
+			"name": "Pinning Harpoon", "short": "Pin", "desc": "Hit (x1.0) and cut the target's MOVE by 2 next turn.",
 			"type": "pin", "power": 1.0, "range": [2, 4], "target": "enemy", "cooldown": 2,
 		},
 	},

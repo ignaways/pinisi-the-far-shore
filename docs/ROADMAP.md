@@ -38,6 +38,9 @@ Aset baru di-generate setelah ukuran tile, sprite, dan UI pasti, supaya kredit H
 - [x] [C] Layar hasil pertempuran (menang/kalah, Retry/Continue)
 - [x] [C] Map dibaca dari layout teks di data (2 map: Banda Shore, Kei Shallows dengan air)
 - [x] [C] Layout menyesuaikan rasio layar HP (16:9 sampai 20:9) dan safe area/notch
+- [x] [C] Tap mengenai badan unit (unit yang bertumpuk tetap mudah dipilih), unit dibuat lebih pendek
+- [x] [C] UI baru yang modern dan simpel: tombol bulat/diamond dengan ikon, kartu unit, strip urutan giliran
+- [x] [C] Arah visual: 2D low-poly dengan tekstur painterly (placeholder berfaset di kode)
 - [ ] [A] Export preset Android dan keystore (seperti Balokita)
 - [ ] [A] Install APK ke HP, cek ukuran tombol dan keterbacaan teks
 
@@ -70,7 +73,7 @@ Aset baru di-generate setelah ukuran tile, sprite, dan UI pasti, supaya kredit H
 ## Minggu 5 — Aset Higgsfield
 
 - [ ] [A] Selesaikan koneksi Higgsfield MCP
-- [ ] [C] Tes gaya visual: 3–4 gambar kunci untuk mengunci arah art → [A] setujui
+- [ ] [C] Tes gaya visual **2D low-poly + tekstur painterly**: 3–4 gambar kunci untuk mengunci arah art → [A] setujui
 - [ ] [C] Portrait 6 karakter × 3 ekspresi (Tama, Lira, Maren, Kael, Oren, Nakhoda)
 - [ ] [C] Sprite 4 unit pemain dan 6 jenis musuh
 - [ ] [C] 3 tileset: kebun rempah (Banda), benteng hujan (Morotai), desa tenggelam (Kei)

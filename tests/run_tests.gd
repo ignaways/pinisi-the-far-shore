@@ -122,6 +122,8 @@ func _run_interaction_test() -> void:
 	battle._on_move_pressed() # acts as Undo now
 	_check(u.cell == start and not battle.has_moved, "Undo returns the unit to its start tile")
 
+	_check(battle.pick_cell(u.position + Vector2(0, -40)) == u.cell, "tapping a unit's body selects its tile")
+
 	var enemy = battle.alive_units("enemy")[0]
 	var r: Vector2i = battle.damage_range(u, enemy, 1.0)
 	var expected: int = battle.expected_damage(u, enemy, 1.0)
@@ -140,7 +142,7 @@ func _run_interaction_test() -> void:
 		var hp_before: int = enemy.hp
 		battle._on_attack_pressed()
 		battle.handle_tap(spot)
-		_check(battle.state == battle.State.TARGET and battle.hud.forecast_panel.visible, "first tap selects target and shows forecast")
+		_check(battle.state == battle.State.TARGET and battle.hud.is_forecast_visible(), "first tap selects target and shows forecast")
 		battle.handle_tap(spot)
 		_check(enemy.hp < hp_before and battle.has_acted, "second tap on the same target confirms the attack")
 	else:

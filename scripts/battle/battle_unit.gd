@@ -109,32 +109,55 @@ func move_along(path: Array, grid, speed: float) -> void:
 			await tw.finished
 
 
+## Tap area of the drawn body, relative to the unit's position (tile centre).
+func body_rect() -> Rect2:
+	return Rect2(-18, -54, 36, 58)
+
+
+func _poly(points: Array) -> PackedVector2Array:
+	return PackedVector2Array(points)
+
+
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	# Shadow / selection ring (ellipse on the tile).
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, 0.45))
-	draw_circle(Vector2.ZERO, 24.0, Color(0, 0, 0, 0.35))
+	draw_circle(Vector2.ZERO, 20.0, Color(0, 0, 0, 0.32))
 	if is_active:
-		draw_arc(Vector2.ZERO, 30.0, 0.0, TAU, 40, Color("ffd27a"), 4.0)
+		draw_arc(Vector2.ZERO, 27.0, 0.0, TAU, 40, Color("ffd27a"), 4.0, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-	var c := body_color
-	if team == "enemy":
-		c = c.darkened(0.1)
-	draw_rect(Rect2(-15, -46, 30, 40), c)
-	draw_circle(Vector2(0, -56), 12.0, c.lightened(0.15))
-	if team == "enemy":
-		draw_circle(Vector2(-4, -58), 2.5, Color(1.0, 0.35, 0.3))
-		draw_circle(Vector2(4, -58), 2.5, Color(1.0, 0.35, 0.3))
-	draw_string(font, Vector2(-15, -20), display_name.substr(0, 1), HORIZONTAL_ALIGNMENT_CENTER, 30, 20, Color(0.1, 0.08, 0.12))
+	# Low-poly chibi body: each shape split into a lit (left) and shaded (right) facet.
+	var base := body_color
+	var lit := base.lightened(0.12)
+	var shade := base.darkened(0.22)
+	var enemy := team == "enemy"
+	var torso_top := -30.0 if enemy else -32.0
+	draw_colored_polygon(_poly([Vector2(-13, -4), Vector2(0, -2), Vector2(0, torso_top - 4), Vector2(-11, torso_top)]), lit)
+	draw_colored_polygon(_poly([Vector2(0, -2), Vector2(13, -4), Vector2(11, torso_top), Vector2(0, torso_top - 4)]), shade)
+	# Head (faceted octagon).
+	var hc := Vector2(3, torso_top - 10) if enemy else Vector2(0, torso_top - 11)
+	var r := 10.0
+	var pts: Array = []
+	for k in 8:
+		pts.append(hc + Vector2.from_angle(k * TAU / 8.0 + PI / 8.0) * r)
+	draw_colored_polygon(_poly([hc, pts[1], pts[2], pts[3], pts[4], pts[5]]), base.lightened(0.2))
+	draw_colored_polygon(_poly([hc, pts[5], pts[6], pts[7], pts[0], pts[1]]), base.darkened(0.08))
+	if enemy:
+		# Barnacle spikes on the shoulders and glowing eyes.
+		draw_colored_polygon(_poly([Vector2(-13, torso_top + 2), Vector2(-19, torso_top - 6), Vector2(-8, torso_top - 1)]), shade)
+		draw_colored_polygon(_poly([Vector2(13, torso_top + 2), Vector2(19, torso_top - 4), Vector2(8, torso_top - 1)]), shade.darkened(0.15))
+		draw_circle(hc + Vector2(-3.5, -1), 2.2, Color(1.0, 0.45, 0.35))
+		draw_circle(hc + Vector2(3.5, -1), 2.2, Color(1.0, 0.45, 0.35))
+	draw_string(font, Vector2(-13, -12), display_name.substr(0, 1), HORIZONTAL_ALIGNMENT_CENTER, 26, 12, Color(0.08, 0.06, 0.1, 0.8))
 
 	if guarding:
-		draw_rect(Rect2(-19, -50, 38, 48), Color("9fd3ff"), false, 2.0)
+		draw_arc(Vector2(0, -24), 24.0, -PI * 0.95, -PI * 0.05, 24, Color("9fd3ff"), 3.0, true)
 	if pinned_turns > 0:
-		draw_string(font, Vector2(-22, -88), "PINNED", HORIZONTAL_ALIGNMENT_CENTER, 44, 11, Color("ffb36b"))
+		draw_string(font, Vector2(-22, -74), "PINNED", HORIZONTAL_ALIGNMENT_CENTER, 44, 11, Color("ffb36b"))
 
-	# HP bar.
-	draw_rect(Rect2(-22, -80, 44, 6), Color(0, 0, 0, 0.6))
+	# Slim HP bar.
+	var bar_y := torso_top - 30.0
+	draw_rect(Rect2(-17, bar_y, 34, 4), Color(0, 0, 0, 0.55))
 	var ratio := float(hp) / float(max_hp)
-	var bar_col := Color("7fe08a") if team == "player" else Color("e06a6a")
-	draw_rect(Rect2(-22, -80, 44.0 * ratio, 6), bar_col)
+	draw_rect(Rect2(-17, bar_y, 34.0 * ratio, 4), Color("7fe08a") if team == "player" else Color("e06a6a"))

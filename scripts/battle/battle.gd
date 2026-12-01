@@ -16,13 +16,12 @@ const CT_READY := 100
 const MAX_TURNS := 400
 const DMG_VARIANCE := 0.1
 
-const COL_WATER := Color("2a3b5c")
-const COL_WATER_TILE := Color("34507a")
-const COL_TILE_A := Color("4a3f63")
-const COL_TILE_B := Color("54476f")
-const COL_EDGE := Color("7a6a99")
-const COL_OBST_TOP := Color("2e2842")
-const COL_OBST_SIDE := Color("1f1a2e")
+const COL_SEA := Color("27365a")
+const COL_SEA_EDGE := Color("3a5580")
+const COL_WATER_TILE := Color("355a86")
+const COL_TILE := Color("8a7a8f")
+const COL_EDGE := Color(1, 1, 1, 0.07)
+const COL_ROCK := Color("6e617d")
 const COL_MOVE := Color(0.35, 0.6, 1.0, 0.45)
 const COL_RANGE := Color(1.0, 0.45, 0.45, 0.18)
 const COL_TARGET := Color(1.0, 0.35, 0.35, 0.55)
@@ -64,6 +63,7 @@ var current_map: Dictionary = {}
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color("1d1830"))
+	_make_backdrop()
 	if rng_seed != 0:
 		rng.seed = rng_seed
 	else:
@@ -85,6 +85,28 @@ func _ready() -> void:
 
 
 # --- Setup -----------------------------------------------------------------
+
+## Dusk sky behind the board: a soft vertical gradient (placeholder for painted art).
+func _make_backdrop() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = -1
+	add_child(layer)
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.5, 0.82, 1.0])
+	g.colors = PackedColorArray([Color("191329"), Color("33244a"), Color("6b3f58"), Color("b86d55")])
+	var tex := GradientTexture2D.new()
+	tex.gradient = g
+	tex.fill_from = Vector2(0.5, 0.0)
+	tex.fill_to = Vector2(0.5, 1.0)
+	tex.width = 8
+	tex.height = 256
+	var rect := TextureRect.new()
+	rect.texture = tex
+	rect.stretch_mode = TextureRect.STRETCH_SCALE
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(rect)
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
 
 func load_map(index: int) -> void:
 	map_index = clampi(index, 0, GameData.MAPS.size() - 1)
@@ -137,8 +159,8 @@ func _layout_board() -> void:
 		return
 	var vp := get_viewport_rect().size
 	var board_h := (grid.width + grid.height - 2) * Grid.TILE_H * 0.5
-	var top_space := 100.0 # room for unit heads + HP bars above the top tile
-	var free_h := vp.y - Hud.BOTTOM_BAR_H - top_space
+	var top_space := Hud.BOARD_TOP_RESERVE + 20.0 # room for unit heads + HP bars above the top tile
+	var free_h := vp.y - Hud.BOARD_BOTTOM_RESERVE - top_space
 	grid.origin = Vector2(vp.x * 0.5, top_space + maxf(0.0, (free_h - board_h) * 0.5))
 	for u in units:
 		u.position = grid.grid_to_world(u.cell)
@@ -229,9 +251,15 @@ func calc_heal(u, power: float) -> int:
 
 ## Forecast text for `u` using `action` on the unit at `target_cell`.
 func forecast_text(u, action: String, target_cell: Vector2i) -> String:
+	return "\n".join(forecast(u, action, target_cell)["lines"])
+
+
+## Forecast: {"lines": Array, "hp_after": Vector2i(worst, best)}.
+func forecast(u, action: String, target_cell: Vector2i) -> Dictionary:
 	var target = unit_at(target_cell)
 	if target == null:
-		return ""
+		return {"lines": [], "hp_after": Vector2i(-1, -1)}
+	var hp_after := Vector2i(target.hp, target.hp)
 	var title: String = "Attack" if action == "attack" else u.skill["name"]
 	var lines: Array = ["%s → %s" % [title, target.display_name]]
 	var kind: String = "damage" if action == "attack" else String(u.skill["type"])
@@ -242,6 +270,7 @@ func forecast_text(u, action: String, target_cell: Vector2i) -> String:
 			var dmg_text := str(r.x) if r.x == r.y else "%d–%d" % [r.x, r.y]
 			lines.append("Damage %s" % dmg_text)
 			lines.append("HP %d → %s" % [target.hp, _hp_after(target.hp, r)])
+			hp_after = Vector2i(maxi(0, target.hp - r.y), maxi(0, target.hp - r.x))
 			if r.x >= target.hp:
 				lines.append("Defeats the target")
 			elif r.y >= target.hp:
@@ -253,7 +282,8 @@ func forecast_text(u, action: String, target_cell: Vector2i) -> String:
 			var after: int = mini(target.max_hp, target.hp + amount)
 			lines.append("Heal +%d" % (after - target.hp))
 			lines.append("HP %d → %d" % [target.hp, after])
-	return "\n".join(lines)
+			hp_after = Vector2i(after, after)
+	return {"lines": lines, "hp_after": hp_after}
 
 
 func _hp_after(hp: int, r: Vector2i) -> String:
@@ -383,6 +413,7 @@ func _end_turn() -> void:
 		active.end_turn()
 	_clear_highlight()
 	hud.hide_forecast()
+	hud.set_target_card({})
 	state = State.BUSY
 	if _check_end():
 		return
@@ -518,7 +549,31 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if grid == null or active == null:
 		return
-	handle_tap(grid.world_to_grid(get_global_mouse_position()))
+	handle_tap(pick_cell(get_global_mouse_position()))
+
+
+## Turns a screen tap into a grid cell. Taps on a unit's body count for that
+## unit's tile, so units standing in front of each other stay easy to select.
+func pick_cell(pos: Vector2) -> Vector2i:
+	var tile := grid.world_to_grid(pos)
+	var body = null
+	var best_z := -1
+	for u in units:
+		if not u.alive or not u.visible:
+			continue
+		if u.body_rect().has_point(pos - u.position) and u.z_index > best_z:
+			body = u
+			best_z = u.z_index
+	match state:
+		State.MOVE:
+			# An empty highlighted tile under the finger wins over a unit drawn on top of it.
+			if highlight.has(tile) and (unit_at(tile) == null or tile == active.cell):
+				return tile
+		State.TARGET:
+			if body != null and target_cells.has(body.cell):
+				return body.cell
+			return tile
+	return body.cell if body != null else tile
 
 
 ## Board tap at grid cell `c` (public so tests can drive input).
@@ -526,7 +581,7 @@ func handle_tap(c: Vector2i) -> void:
 	match state:
 		State.MENU:
 			var t = unit_at(c)
-			_update_info(t if t != null else active)
+			hud.set_target_card(card_data(t) if t != null and t != active else {})
 		State.MOVE:
 			if highlight.has(c):
 				_do_player_move(c)
@@ -615,6 +670,7 @@ func _on_restart_pressed() -> void:
 func _begin_target(action: String) -> void:
 	pending_action = action
 	selected_target = Vector2i(-1, -1)
+	hud.set_target_card({})
 	_clear_highlight()
 	var rmin: int = active.range_min
 	var rmax: int = active.range_max
@@ -648,8 +704,9 @@ func _select_target(c: Vector2i) -> void:
 	_paint_targets()
 	var t = unit_at(c)
 	if t != null:
-		_update_info(t)
-	hud.show_forecast(forecast_text(active, pending_action, c))
+		hud.set_target_card(card_data(t))
+	var f := forecast(active, pending_action, c)
+	hud.show_forecast(f["lines"], f["hp_after"])
 	queue_redraw()
 
 
@@ -669,6 +726,7 @@ func _do_player_action_with(action: String, c: Vector2i) -> void:
 	state = State.BUSY
 	_clear_highlight()
 	hud.hide_forecast()
+	hud.set_target_card({})
 	_refresh_buttons()
 	await _perform(active, action, c)
 	has_acted = true
@@ -692,6 +750,7 @@ func _cancel() -> void:
 	selected_target = Vector2i(-1, -1)
 	_clear_highlight()
 	hud.hide_forecast()
+	hud.set_target_card({})
 	_update_info(active)
 	_refresh_buttons()
 
@@ -719,19 +778,55 @@ func _closed(poly: PackedVector2Array) -> PackedVector2Array:
 	return p
 
 
+## Deterministic 0..1 noise per tile, so facets keep their shade between frames.
+func _hash(c: Vector2i, k: int) -> float:
+	return fposmod(sin(c.x * 12.9898 + c.y * 78.233 + k * 37.719) * 43758.5453, 1.0)
+
+
+## Low-poly tile: four triangles around the centre, lit from the upper left,
+## with a little per-tile variation and two faint brush strokes (painterly hint).
+func _draw_faceted(c: Vector2i, center: Vector2, base: Color, strokes: bool) -> void:
+	var d := _diamond(center)
+	var v := (_hash(c, 1) - 0.5) * 0.08
+	var shades: Array[float] = [0.05, 0.0, -0.07, 0.02] # top-right, bottom-right, bottom-left, top-left
+	for k in 4:
+		var col := base.lightened(maxf(0.0, shades[k] + v)) if shades[k] + v >= 0.0 else base.darkened(-(shades[k] + v))
+		draw_colored_polygon(PackedVector2Array([center, d[k], d[(k + 1) % 4]]), col)
+	if strokes:
+		for k in 2:
+			var a := Vector2(_hash(c, 10 + k) - 0.5, _hash(c, 20 + k) - 0.5) * Vector2(Grid.TILE_W * 0.5, Grid.TILE_H * 0.5)
+			var dir := Vector2(1.0, -0.5 + _hash(c, 30 + k)).normalized() * (10.0 + 10.0 * _hash(c, 40 + k))
+			draw_line(center + a - dir, center + a + dir, Color(1, 1, 1, 0.05), 3.0, true)
+
+
 func _draw() -> void:
 	if grid == null:
 		return
-	# Sea around the map: one big diamond slightly larger than the board.
+	# Sea around the map: a faceted diamond slightly larger than the board.
 	var top := grid.grid_to_world(Vector2i(0, 0))
 	var right := grid.grid_to_world(Vector2i(grid.width - 1, 0))
 	var bottom := grid.grid_to_world(Vector2i(grid.width - 1, grid.height - 1))
 	var left := grid.grid_to_world(Vector2i(0, grid.height - 1))
 	var pad := 70.0
-	draw_colored_polygon(PackedVector2Array([
+	var sea := PackedVector2Array([
 		top + Vector2(0, -pad * 0.5 - Grid.TILE_H * 0.5), right + Vector2(pad + Grid.TILE_W * 0.5, 0),
 		bottom + Vector2(0, pad * 0.5 + Grid.TILE_H * 0.5), left + Vector2(-pad - Grid.TILE_W * 0.5, 0),
-	]), COL_WATER)
+	])
+	var mid := (sea[0] + sea[2]) * 0.5
+	for k in 4:
+		var shade: float = [0.04, -0.04, -0.1, 0.0][k]
+		var col := COL_SEA.lightened(shade) if shade >= 0.0 else COL_SEA.darkened(-shade)
+		draw_colored_polygon(PackedVector2Array([mid, sea[k], sea[(k + 1) % 4]]), col)
+	var rim := sea.duplicate()
+	rim.append(sea[0])
+	draw_polyline(rim, COL_SEA_EDGE, 2.0, true)
+	# Board edge thickness (cliff) below the bottom two sides.
+	var depth := Vector2(0, 14)
+	var bl := left + Vector2(-Grid.TILE_W * 0.5, 0)
+	var bb := bottom + Vector2(0, Grid.TILE_H * 0.5)
+	var br := right + Vector2(Grid.TILE_W * 0.5, 0)
+	draw_colored_polygon(PackedVector2Array([bl, bb, bb + depth, bl + depth]), COL_TILE.darkened(0.45))
+	draw_colored_polygon(PackedVector2Array([bb, br, br + depth, bb + depth]), COL_TILE.darkened(0.6))
 
 	for y in grid.height:
 		for x in grid.width:
@@ -740,86 +835,108 @@ func _draw() -> void:
 			var poly := _diamond(center)
 			match grid.terrain_at(c):
 				"block":
-					_draw_block(center)
+					_draw_faceted(c, center, COL_TILE.darkened(0.1), false)
+					_draw_block(c, center)
 					continue
 				"water":
-					draw_colored_polygon(poly, COL_WATER_TILE)
-					draw_line(center + Vector2(-18, -2), center + Vector2(-4, -6), Color(1, 1, 1, 0.18), 2.0)
-					draw_line(center + Vector2(4, 6), center + Vector2(18, 2), Color(1, 1, 1, 0.18), 2.0)
+					_draw_faceted(c, center, COL_WATER_TILE, false)
+					var shine := Color(1, 1, 1, 0.16)
+					draw_line(center + Vector2(-18, -2), center + Vector2(-4, -6), shine, 2.0, true)
+					draw_line(center + Vector2(4, 6), center + Vector2(18, 2), shine, 2.0, true)
 				_:
-					draw_colored_polygon(poly, COL_TILE_A if (x + y) % 2 == 0 else COL_TILE_B)
+					_draw_faceted(c, center, COL_TILE, true)
 			if highlight.has(c):
 				draw_colored_polygon(poly, highlight[c])
 			draw_polyline(_closed(poly), COL_EDGE, 1.0)
 
 	if active != null and active.alive and not finished:
-		draw_polyline(_closed(_diamond(grid.grid_to_world(active.cell))), COL_ACTIVE, 3.0)
+		draw_polyline(_closed(_diamond(grid.grid_to_world(active.cell))), COL_ACTIVE, 3.0, true)
 		if has_moved and not has_acted and state == State.MENU:
 			# Ghost marker where the unit started, so Undo is easy to read.
-			draw_polyline(_closed(_diamond(grid.grid_to_world(move_origin))), Color(COL_ACTIVE, 0.4), 2.0)
+			draw_polyline(_closed(_diamond(grid.grid_to_world(move_origin))), Color(COL_ACTIVE, 0.4), 2.0, true)
 
 
-func _draw_block(center: Vector2) -> void:
-	var h := 16.0
-	var base := _diamond(center)
-	var up := Vector2(0, -h)
-	draw_colored_polygon(PackedVector2Array([base[3] + up, base[2] + up, base[2], base[3]]), COL_OBST_SIDE)
-	draw_colored_polygon(PackedVector2Array([base[2] + up, base[1] + up, base[1], base[2]]), COL_OBST_SIDE.lightened(0.08))
-	var top_face := PackedVector2Array([base[0] + up, base[1] + up, base[2] + up, base[3] + up])
-	draw_colored_polygon(top_face, COL_OBST_TOP)
-	draw_polyline(_closed(top_face), COL_EDGE.darkened(0.3), 1.0)
+## Low-poly rock: a faceted boulder standing on the tile, lit from the upper left.
+func _draw_block(c: Vector2i, center: Vector2) -> void:
+	var h := 30.0 + 10.0 * _hash(c, 3)
+	var rock := COL_ROCK.lightened((_hash(c, 5) - 0.5) * 0.12)
+	# Ground shadow.
+	draw_set_transform(center + Vector2(4, 4), 0.0, Vector2(1.0, 0.5))
+	draw_circle(Vector2.ZERO, Grid.TILE_W * 0.36, Color(0, 0, 0, 0.25))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	# Footprint (slightly inset diamond) and a flattened top facet.
+	var foot: Array = []
+	for p in _diamond(center):
+		foot.append(center + (p - center) * 0.72)
+	var lean := Vector2((_hash(c, 4) - 0.5) * 8.0, 0)
+	var top: Array = []
+	for p in foot:
+		top.append(center + lean + (p - center) * 0.42 + Vector2(0, -h))
+	# Only the two front sides and the top are visible from this camera.
+	draw_colored_polygon(PackedVector2Array([foot[3], foot[2], top[2], top[3]]), rock.lightened(0.06))  # front-left
+	draw_colored_polygon(PackedVector2Array([foot[2], foot[1], top[1], top[2]]), rock.darkened(0.25))   # front-right
+	draw_colored_polygon(PackedVector2Array([foot[3], top[3], top[0]]), rock.lightened(0.14))            # left shoulder
+	draw_colored_polygon(PackedVector2Array([foot[1], top[0], top[1]]), rock.darkened(0.12))             # right shoulder
+	draw_colored_polygon(PackedVector2Array([top[0], top[1], top[2], top[3]]), rock.lightened(0.28))     # top
+	draw_line(top[2], foot[2], Color(0, 0, 0, 0.12), 1.0, true)
 
 
 # --- HUD sync ---------------------------------------------------------------
 
-func _refresh_buttons() -> void:
-	if hud == null:
-		return
-	var player_turn: bool = state in [State.MENU, State.MOVE, State.TARGET] and active != null
-	var skill_text := "Skill"
-	var skill_enabled := false
-	if active != null and active.has_skill():
-		skill_text = active.skill["name"]
-		if active.skill_cd > 0:
-			skill_text += " (%d)" % active.skill_cd
-		skill_enabled = not has_acted and active.skill_cd == 0
-	hud.update_buttons({
-		"player_turn": player_turn,
-		"can_move": not has_moved or not has_acted,
-		"move_is_undo": has_moved and not has_acted,
-		"can_act": not has_acted,
-		"skill_text": skill_text,
-		"skill_enabled": skill_enabled,
-		"can_restart": state != State.BUSY or finished,
-	})
+const SKILL_ICONS := {"damage": "burst", "heal": "heal", "guard": "shield", "pin": "harpoon"}
 
 
-func _update_info(u) -> void:
-	if hud == null or u == null:
-		return
+func card_data(u) -> Dictionary:
 	var status: Array = []
 	if u.guarding:
 		status.append("Guarding")
 	if u.pinned_turns > 0:
 		status.append("Pinned")
-	var text := "%s — %s%s\nHP %d/%d   ATK %d   DEF %d   MAG %d\nSPD %d   MOVE %d   RANGE %d-%d" % [
-		u.display_name, u.job_name, ("  [%s]" % ", ".join(status)) if not status.is_empty() else "",
-		u.hp, u.max_hp, u.atk, u.defense, u.mag, u.spd, u.get_move(), u.range_min, u.range_max,
-	]
-	if u.has_skill():
-		text += "\n%s: %s" % [u.skill["name"], u.skill["desc"]]
-	hud.set_info(text)
+	return {
+		"name": u.display_name, "job": u.job_name, "hp": u.hp, "max_hp": u.max_hp,
+		"team": u.team, "color": u.body_color.to_html(false), "letter": u.display_name.substr(0, 1),
+		"status": " · ".join(status),
+		"stats": "ATK %d · DEF %d · MAG %d · SPD %d · MOVE %d · RNG %d-%d" % [
+			u.atk, u.defense, u.mag, u.spd, u.get_move(), u.range_min, u.range_max],
+	}
+
+
+func _refresh_buttons() -> void:
+	if hud == null:
+		return
+	var player_turn: bool = state in [State.MENU, State.MOVE, State.TARGET] and active != null
+	var cfg := {
+		"player_turn": player_turn,
+		"can_move": not has_moved or not has_acted,
+		"move_is_undo": has_moved and not has_acted,
+		"can_act": not has_acted,
+		"skill_label": "Skill",
+		"skill_icon": "burst",
+		"skill_cd": 0,
+		"skill_enabled": false,
+		"can_restart": state != State.BUSY or finished,
+	}
+	if active != null and active.has_skill():
+		cfg["skill_label"] = active.skill.get("short", active.skill["name"])
+		cfg["skill_icon"] = SKILL_ICONS.get(active.skill["type"], "burst")
+		cfg["skill_cd"] = active.skill_cd
+		cfg["skill_enabled"] = not has_acted and active.skill_cd == 0
+	hud.update_buttons(cfg)
+
+
+func _update_info(u) -> void:
+	if hud == null or u == null:
+		return
+	hud.set_active_card(card_data(u))
 
 
 func _update_order() -> void:
 	if hud == null:
 		return
-	var lines: Array = ["Turn order"]
-	var i := 1
-	for u in predict_order(7):
-		lines.append("%d. %s%s" % [i, u.display_name, "  (foe)" if u.team == "enemy" else ""])
-		i += 1
-	hud.set_order(lines)
+	var entries: Array = []
+	for u in predict_order(8):
+		entries.append({"letter": u.display_name.substr(0, 1), "color": u.body_color.to_html(false), "team": u.team})
+	hud.set_order(entries)
 
 
 func _log(text: String) -> void:
