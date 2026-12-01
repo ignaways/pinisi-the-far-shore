@@ -1,0 +1,15 @@
+# Godot 4
+.godot/
+*.translation
+
+# Android / export builds
+android/
+build/
+export/
+*.apk
+*.aab
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
